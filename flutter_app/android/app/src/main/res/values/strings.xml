@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Replace with your Android OAuth Client ID from Google Cloud Console -->
+    <!-- Get this by creating an Android OAuth client ID with package name: com.example.flutter_app -->
+    <string name="default_web_client_id">1045519295793-pkkb67uh2q0p4ovt86nhlcvo820lc0aq.apps.googleusercontent.com</string>
+</resources>

@@ -1,2 +1,2 @@
-To run, either use android studio (note i have not configured google login for this yet) OR 
+To run, either use android studio (start emulator then 'flutter run' in terminal) OR 
  flutter run -d chrome and then open dev tools (inspect), Ctrl+shift+M and select mobile device to see the layout 
