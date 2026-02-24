@@ -1,14 +1,2 @@
-To activate virtual environment: 
-
-windows powershell: .\venv\Scripts\Activate.ps1
-windows cmd prompt: venv\Scripts\activate.bat
-macos: source venv/bin/activate
-
-start front end with:
-npm start
-
-start backend with: 
-python server.py
-
-front end available at: http://localhost:3000
-backend available at: http://localhost:5000
+To run, either use android studio (note i have not configured google login for this yet) OR 
+ flutter run -d chrome and then open dev tools (inspect), Ctrl+shift+M and select mobile device to see the layout 
