@@ -682,35 +682,41 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _editPhotoUrl(String currentUrl) async {
+  Future<void> _editPhotoUrl(String currentUrl) async {
     final controller = TextEditingController(text: currentUrl);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Update profile photo'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Image URL',
+    try {
+      final result = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Update profile photo'),
+          content: TextField(
+            controller: controller,
+            decoration: const InputDecoration(
+              labelText: 'Image URL',
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (result != null) {
-      setState(() {
-        _photoUrlDraft = result;
-      });
+      if (result != null) {
+        setState(() {
+          _photoUrlDraft = result;
+        });
+      }
+    } finally {
+      controller.dispose();
     }
+  }
   }
 
   Future<void> _editName({
