@@ -682,7 +682,6 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _editPhotoUrl(String currentUrl) async {
-  Future<void> _editPhotoUrl(String currentUrl) async {
     final controller = TextEditingController(text: currentUrl);
     try {
       final result = await showDialog<String>(
