@@ -1,0 +1,46 @@
+{
+  "project_info": {
+    "project_number": "1045519295793",
+    "project_id": "proofoflife-f12ec",
+    "storage_bucket": "proofoflife-f12ec.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1045519295793:android:1cbff5447a6bab6f86fc10",
+        "android_client_info": {
+          "package_name": "com.example.flutter_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1045519295793-9ue622n8h5sg4ek3n6n2dtj1oh532571.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA7PiHeirgMA6hu1FL4y6WA-aygiZzUuTc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1045519295793-9ue622n8h5sg4ek3n6n2dtj1oh532571.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "1045519295793-5slo8dg2j678om1r718no39u56o376rl.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "proofoflife"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

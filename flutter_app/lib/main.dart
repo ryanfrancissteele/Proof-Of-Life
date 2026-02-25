@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'firebase_options.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
   runApp(const MyApp());
 }
 
@@ -38,6 +45,48 @@ class _LoginPageState extends State<LoginPage> {
   bool _isSigningIn = false;
   String? _errorMessage;
 
+  Future<void> _saveUserToFirestore(GoogleSignInAccount account) async {
+    try {
+      // Verify account has an ID
+      if (account.id.isEmpty) {
+        debugPrint('Error: Google account ID is empty');
+        return;
+      }
+
+      // Parse display name into first and last name
+      final displayName = account.displayName ?? '';
+      final nameParts = displayName.trim().split(' ');
+      final firstName = nameParts.isNotEmpty ? nameParts.first : '';
+      final lastName = nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
+
+      // Use Google account ID as document ID
+      final userDoc = FirebaseFirestore.instance.collection('users').doc(account.id);
+
+      debugPrint('Saving user to Firestore: ${account.id}');
+
+      // Save or update user data
+      await userDoc.set(
+        {
+          'firstName': firstName,
+          'lastName': lastName,
+          'email': account.email,
+          'profilePicture': account.photoUrl ?? '',
+          'groups': <String>[], // Empty list initially
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true), // Update if document already exists
+      );
+
+      debugPrint('User saved successfully to Firestore');
+    } catch (e, stackTrace) {
+      // Log error with stack trace for debugging
+      debugPrint('Error saving user to Firestore: $e');
+      debugPrint('Stack trace: $stackTrace');
+      // Re-throw to show error to user
+      rethrow;
+    }
+  }
+
   Future<void> _handleSignIn() async {
     setState(() {
       _isSigningIn = true;
@@ -53,6 +102,15 @@ class _LoginPageState extends State<LoginPage> {
           _isSigningIn = false;
         });
         return;
+      }
+
+      // Save user to Firestore
+      try {
+        await _saveUserToFirestore(account);
+      } catch (e) {
+        // Show error but still allow sign-in
+        debugPrint('Failed to save user to Firestore: $e');
+        // You can optionally show a snackbar or error message here
       }
 
       if (!mounted) return;
