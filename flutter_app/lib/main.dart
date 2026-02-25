@@ -615,6 +615,12 @@ class _ProfilePageState extends State<ProfilePage> {
         },
         SetOptions(merge: true),
       );
+      // Clear draft state after successful save
+      setState(() {
+        _firstNameDraft = null;
+        _lastNameDraft = null;
+        _photoUrlDraft = null;
+      });
     } finally {
       if (mounted) {
         setState(() {
