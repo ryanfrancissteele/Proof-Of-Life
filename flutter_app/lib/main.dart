@@ -623,21 +623,40 @@ class _ProfilePageState extends State<ProfilePage> {
       final userDoc = FirebaseFirestore.instance
           .collection('users')
           .doc(widget.account.id);
-      await userDoc.set(
-        {
-          'firstName': firstName,
-          'lastName': lastName,
-          'profilePicture': photoUrl ?? '',
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
-      // Clear draft state after successful save
-      setState(() {
-        _firstNameDraft = null;
-        _lastNameDraft = null;
-        _photoUrlDraft = null;
-      });
+      try {
+        await userDoc.set(
+          {
+            'firstName': firstName,
+            'lastName': lastName,
+            'profilePicture': photoUrl ?? '',
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
+        // Clear draft state after successful save
+        setState(() {
+          _firstNameDraft = null;
+          _lastNameDraft = null;
+          _photoUrlDraft = null;
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Profile updated'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Failed to save changes. Please try again.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -679,16 +698,30 @@ class _ProfilePageState extends State<ProfilePage> {
       _isDeleting = true;
     });
     try {
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(widget.account.id)
-          .delete();
-      await widget.googleSignIn.signOut();
-      if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (route) => false,
-      );
+      try {
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(widget.account.id)
+            .delete();
+
+        await widget.googleSignIn.signOut();
+
+        if (!mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginPage()),
+          (route) => false,
+        );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content:
+                  Text('Failed to delete account. Please try again later.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      }
     } finally {
       if (mounted) {
         setState(() {
