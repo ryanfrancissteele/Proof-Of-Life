@@ -32,9 +32,7 @@ class _LoginPageState extends State<LoginPage> {
   // Configure with your OAuth 2.0 Client ID from Google Cloud Console
   // For web: Get this from https://console.cloud.google.com/
   final GoogleSignIn _googleSignIn = GoogleSignIn(
-    // Add your web client ID here after creating OAuth credentials
-    // Example: clientId: 'YOUR_CLIENT_ID.apps.googleusercontent.com',
-     clientId:'1045519295793-9ue622n8h5sg4ek3n6n2dtj1oh532571.apps.googleusercontent.com',
+    clientId:'1045519295793-9ue622n8h5sg4ek3n6n2dtj1oh532571.apps.googleusercontent.com',
     scopes: ['email', 'profile'],
   );
   bool _isSigningIn = false;
