@@ -58,8 +58,7 @@ class _LoginPageState extends State<LoginPage> {
       final userDoc = FirebaseFirestore.instance.collection('users').doc(account.id);
 
       final existingSnap = await userDoc.get();
-      final existingData =
-          existingSnap.data() as Map<String, dynamic>? ?? <String, dynamic>{};
+      final existingData = existingSnap.data() ?? <String, dynamic>{};
 
       // Parse display name into first and last name (fallback if Firestore doesn't have them)
       final displayName = account.displayName ?? '';
@@ -280,6 +279,24 @@ class HomePage extends StatelessWidget {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDoc.snapshots(),
       builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(
+              child: Text('Something went wrong loading your data.'),
+            ),
+          );
+        }
+
         final data = snapshot.data?.data();
 
         final firstNameFromDb =
@@ -770,17 +787,36 @@ class _ProfilePageState extends State<ProfilePage> {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDocRef.snapshots(),
       builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(
+              child: Text('Something went wrong loading your profile.'),
+            ),
+          );
+        }
+
         final data = snapshot.data?.data();
 
         final firstName =
             _firstNameDraft ?? (data?['firstName'] as String?) ?? '';
         final lastName =
             _lastNameDraft ?? (data?['lastName'] as String?) ?? '';
-        final fullName = '$firstName ${lastName.isNotEmpty ? lastName : ''}'
-            .trim()
-            .isNotEmpty
-            ? '$firstName ${lastName.isNotEmpty ? lastName : ''}'.trim()
-            : (widget.account.displayName ?? '');
+        final combinedName = [firstName, lastName]
+            .where((part) => part.trim().isNotEmpty)
+            .join(' ')
+            .trim();
+        final fullName =
+            combinedName.isNotEmpty ? combinedName : (widget.account.displayName ?? '');
         final email = (data?['email'] as String?) ?? widget.account.email;
         final groupsCount =
             (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
