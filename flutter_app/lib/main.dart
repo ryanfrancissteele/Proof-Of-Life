@@ -726,36 +726,40 @@ class _ProfilePageState extends State<ProfilePage> {
     final controller = TextEditingController(text: currentValue);
     final label = isFirstName ? 'First name' : 'Last name';
 
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Edit $label'),
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(labelText: label),
+    try {
+      final result = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Edit $label'),
+          content: TextField(
+            controller: controller,
+            decoration: InputDecoration(labelText: label),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(context).pop(controller.text.trim()),
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (result != null) {
-      setState(() {
-        if (isFirstName) {
-          _firstNameDraft = result;
-        } else {
-          _lastNameDraft = result;
-        }
-      });
+      if (result != null) {
+        setState(() {
+          if (isFirstName) {
+            _firstNameDraft = result;
+          } else {
+            _lastNameDraft = result;
+          }
+        });
+      }
+    } finally {
+      controller.dispose();
     }
   }
 
