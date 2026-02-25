@@ -717,7 +717,6 @@ class _ProfilePageState extends State<ProfilePage> {
       controller.dispose();
     }
   }
-  }
 
   Future<void> _editName({
     required bool isFirstName,
