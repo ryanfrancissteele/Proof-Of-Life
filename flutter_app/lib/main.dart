@@ -1,4 +1,6 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -10,6 +12,41 @@ void main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
   runApp(const MyApp());
+}
+
+class SlidePageRoute extends PageRouteBuilder {
+  final Widget page;
+  final bool slideFromRight;
+
+  SlidePageRoute({
+    required this.page,
+    required this.slideFromRight,
+  }) : super(
+          pageBuilder: (context, animation, secondaryAnimation) => page,
+          transitionDuration: const Duration(milliseconds: 250),
+          reverseTransitionDuration: const Duration(milliseconds: 250),
+          transitionsBuilder: (
+            context,
+            animation,
+            secondaryAnimation,
+            child,
+          ) {
+            final beginOffset =
+                slideFromRight ? const Offset(1, 0) : const Offset(-1, 0);
+
+            final tween = Tween<Offset>(
+              begin: beginOffset,
+              end: Offset.zero,
+            ).chain(
+              CurveTween(curve: Curves.easeInOut),
+            );
+
+            return SlideTransition(
+              position: animation.drive(tween),
+              child: child,
+            );
+          },
+        );
 }
 
 class MyApp extends StatelessWidget {
@@ -37,30 +74,28 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  // Configure with your OAuth 2.0 Client ID from Google Cloud Console
-  // For web: Get this from https://console.cloud.google.com/
   final GoogleSignIn _googleSignIn = GoogleSignIn(
-    clientId:'1045519295793-9ue622n8h5sg4ek3n6n2dtj1oh532571.apps.googleusercontent.com',
+    clientId:
+        '1045519295793-9ue622n8h5sg4ek3n6n2dtj1oh532571.apps.googleusercontent.com',
     scopes: ['email', 'profile'],
   );
+
   bool _isSigningIn = false;
   String? _errorMessage;
 
   Future<void> _saveUserToFirestore(GoogleSignInAccount account) async {
     try {
-      // Verify account has an ID
       if (account.id.isEmpty) {
         debugPrint('Error: Google account ID is empty');
         return;
       }
 
-      // Use Google account ID as document ID
-      final userDoc = FirebaseFirestore.instance.collection('users').doc(account.id);
+      final userDoc =
+          FirebaseFirestore.instance.collection('users').doc(account.id);
 
       final existingSnap = await userDoc.get();
       final existingData = existingSnap.data() ?? <String, dynamic>{};
 
-      // Parse display name into first and last name (fallback if Firestore doesn't have them)
       final displayName = account.displayName ?? '';
       final nameParts = displayName.trim().split(' ');
       final parsedFirst = nameParts.isNotEmpty ? nameParts.first : '';
@@ -71,42 +106,29 @@ class _LoginPageState extends State<LoginPage> {
           (existingData['firstName'] as String?)?.trim().isNotEmpty == true
               ? (existingData['firstName'] as String).trim()
               : parsedFirst;
+
       final lastName =
           (existingData['lastName'] as String?)?.trim().isNotEmpty == true
               ? (existingData['lastName'] as String).trim()
               : parsedLast;
 
-      final profilePicture =
-          (existingData['profilePicture'] as String?)?.isNotEmpty == true
-              ? existingData['profilePicture'] as String
-              : (account.photoUrl ?? '');
-
       final Map<String, dynamic> payload = {
         'firstName': firstName,
         'lastName': lastName,
         'email': account.email,
-        'profilePicture': profilePicture,
         'updatedAt': FieldValue.serverTimestamp(),
       };
 
-      // Only set groups on first creation; don't overwrite existing groups.
       if (!existingSnap.exists) {
         payload['groups'] = <String>[];
+        payload['profilePicture'] = account.photoUrl ?? '';
       }
 
-      debugPrint('Saving user to Firestore: ${account.id}');
-
-      await userDoc.set(
-        payload,
-        SetOptions(merge: true),
-      );
-
+      await userDoc.set(payload, SetOptions(merge: true));
       debugPrint('User saved successfully to Firestore');
     } catch (e, stackTrace) {
-      // Log error with stack trace for debugging
       debugPrint('Error saving user to Firestore: $e');
       debugPrint('Stack trace: $stackTrace');
-      // Re-throw to show error to user
       rethrow;
     }
   }
@@ -121,26 +143,25 @@ class _LoginPageState extends State<LoginPage> {
       final account = await _googleSignIn.signIn();
 
       if (account == null) {
-        // User cancelled the sign-in
         setState(() {
           _isSigningIn = false;
         });
         return;
       }
 
-      // Save user to Firestore
       try {
         await _saveUserToFirestore(account);
       } catch (e) {
-        // Show error but still allow sign-in
         debugPrint('Failed to save user to Firestore: $e');
-        // You can optionally show a snackbar or error message here
       }
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => HomePage(googleSignIn: _googleSignIn, account: account),
+          builder: (_) => HomePage(
+            googleSignIn: _googleSignIn,
+            account: account,
+          ),
         ),
       );
     } catch (e) {
@@ -163,7 +184,6 @@ class _LoginPageState extends State<LoginPage> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // App icon + gradient circle to match dashboard feel
                 Container(
                   width: 80,
                   height: 80,
@@ -270,11 +290,34 @@ class HomePage extends StatelessWidget {
     );
   }
 
+  void _goToGroups(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      SlidePageRoute(
+        page: GroupsPage(
+          googleSignIn: googleSignIn,
+          account: account,
+        ),
+        slideFromRight: true,
+      ),
+    );
+  }
+
+  void _goToProfile(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      SlidePageRoute(
+        page: ProfilePage(
+          googleSignIn: googleSignIn,
+          account: account,
+        ),
+        slideFromRight: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final userDoc = FirebaseFirestore.instance
-        .collection('users')
-        .doc(account.id);
+    final userDoc =
+        FirebaseFirestore.instance.collection('users').doc(account.id);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDoc.snapshots(),
@@ -282,9 +325,7 @@ class HomePage extends StatelessWidget {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             backgroundColor: Color(0xFFF6F2FF),
-            body: Center(
-              child: CircularProgressIndicator(),
-            ),
+            body: Center(child: CircularProgressIndicator()),
           );
         }
 
@@ -299,10 +340,8 @@ class HomePage extends StatelessWidget {
 
         final data = snapshot.data?.data();
 
-        final firstNameFromDb =
-            (data?['firstName'] as String?)?.trim() ?? '';
-        final lastNameFromDb =
-            (data?['lastName'] as String?)?.trim() ?? '';
+        final firstNameFromDb = (data?['firstName'] as String?)?.trim() ?? '';
+        final lastNameFromDb = (data?['lastName'] as String?)?.trim() ?? '';
         final fullNameFromDb = [firstNameFromDb, lastNameFromDb]
             .where((part) => part.isNotEmpty)
             .join(' ')
@@ -311,6 +350,7 @@ class HomePage extends StatelessWidget {
         final displayName = fullNameFromDb.isNotEmpty
             ? fullNameFromDb
             : (account.displayName ?? '');
+
         final greetingFirstName = displayName.trim().isEmpty
             ? 'there'
             : displayName.trim().split(' ').first;
@@ -328,7 +368,6 @@ class HomePage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Top greeting row with avatar and name
                     Row(
                       children: [
                         CircleAvatar(
@@ -382,101 +421,65 @@ class HomePage extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 24),
-
-                // Gradient proof-of-life card
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
-                    gradient: const LinearGradient(
-                      colors: [
-                        Color(0xFFB57CFF),
-                        Color(0xFF8C6CFF),
-                        Color(0xFFF38EFF),
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 60,
-                        height: 60,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const Icon(
-                          Icons.photo_camera_outlined,
-                          color: Colors.white,
-                          size: 30,
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Share your proof of life',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              "One photo, one moment — let them know you're here",
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.9),
-                                fontSize: 14,
-                              ),
-                            ),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(24),
+                        gradient: const LinearGradient(
+                          colors: [
+                            Color(0xFFB57CFF),
+                            Color(0xFF8C6CFF),
+                            Color(0xFFF38EFF),
                           ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-
-                    const SizedBox(height: 32),
-
-                    // "YOUR GROUPS" header row
-                    Row(
-                      children: [
-                        Text(
-                          'YOUR GROUPS',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade600,
-                            letterSpacing: 1.2,
-                          ),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () {
-                            // TODO: Navigate to groups list
-                          },
-                          child: const Text(
-                            'See All',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF8C6CFF),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 60,
+                            height: 60,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Icon(
+                              Icons.photo_camera_outlined,
+                              color: Colors.white,
+                              size: 30,
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Share your proof of life',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  "One photo, one moment — let them know you're here",
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.9),
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-
-                    const SizedBox(height: 32),
-
-                    // Empty state card
+                    const SizedBox(height: 40),
                     Center(
                       child: Column(
                         children: [
@@ -495,7 +498,7 @@ class HomePage extends StatelessWidget {
                           ),
                           const SizedBox(height: 24),
                           const Text(
-                            'No groups yet',
+                            'Get started',
                             style: TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w700,
@@ -503,7 +506,7 @@ class HomePage extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            'Create a group or join one with an invite code',
+                            'Create a group or join one with an invite code to start sharing proof of life.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 14,
@@ -515,9 +518,7 @@ class HomePage extends StatelessWidget {
                             width: 220,
                             height: 52,
                             child: ElevatedButton(
-                              onPressed: () {
-                                // TODO: Navigate to create/join group
-                              },
+                              onPressed: () => _goToGroups(context),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF8C6CFF),
                                 foregroundColor: Colors.white,
@@ -529,7 +530,7 @@ class HomePage extends StatelessWidget {
                               child: const Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(Icons.add, size: 22),
+                                  Icon(Icons.arrow_forward, size: 22),
                                   SizedBox(width: 8),
                                   Text(
                                     'Get Started',
@@ -553,15 +554,10 @@ class HomePage extends StatelessWidget {
           bottomNavigationBar: BottomNavigationBar(
             currentIndex: 0,
             onTap: (index) {
-              if (index == 2) {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ProfilePage(
-                      googleSignIn: googleSignIn,
-                      account: account,
-                    ),
-                  ),
-                );
+              if (index == 1) {
+                _goToGroups(context);
+              } else if (index == 2) {
+                _goToProfile(context);
               }
             },
             selectedItemColor: const Color(0xFF8C6CFF),
@@ -575,10 +571,591 @@ class HomePage extends StatelessWidget {
               ),
               BottomNavigationBarItem(
                 icon: Icon(Icons.group_outlined),
+                activeIcon: Icon(Icons.group),
                 label: 'Groups',
               ),
               BottomNavigationBarItem(
                 icon: Icon(Icons.person_outline),
+                activeIcon: Icon(Icons.person),
+                label: 'Profile',
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class GroupsPage extends StatelessWidget {
+  final GoogleSignIn googleSignIn;
+  final GoogleSignInAccount account;
+
+  const GroupsPage({
+    super.key,
+    required this.googleSignIn,
+    required this.account,
+  });
+
+  String _generateInviteCode({int length = 6}) {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final random = Random();
+
+    return String.fromCharCodes(
+      Iterable.generate(
+        length,
+        (_) => chars.codeUnitAt(random.nextInt(chars.length)),
+      ),
+    );
+  }
+
+  Future<void> _createGroup(BuildContext context) async {
+    final controller = TextEditingController();
+
+    await showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Create Group'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            hintText: 'Enter group name',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final name = controller.text.trim();
+              if (name.isEmpty) return;
+
+              final inviteCode = _generateInviteCode();
+
+              try {
+                final groupRef =
+                    await FirebaseFirestore.instance.collection('groups').add({
+                  'name': name,
+                  'createdBy': account.id,
+                  'createdAt': FieldValue.serverTimestamp(),
+                  'inviteCode': inviteCode,
+                });
+
+                await FirebaseFirestore.instance
+                    .collection('users')
+                    .doc(account.id)
+                    .set({
+                  'groups': FieldValue.arrayUnion([groupRef.id]),
+                }, SetOptions(merge: true));
+
+                if (context.mounted) {
+                  Navigator.pop(context);
+
+                  showDialog(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      title: const Text('Group Created'),
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Share this invite code so others can join your group:',
+                          ),
+                          const SizedBox(height: 16),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF6F2FF),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0xFFE6DAFF),
+                              ),
+                            ),
+                            child: Text(
+                              inviteCode,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 2,
+                                color: Color(0xFF1D123D),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: inviteCode),
+                            );
+
+                            if (dialogContext.mounted) {
+                              ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Invite code copied'),
+                                ),
+                              );
+                            }
+                          },
+                          child: const Text('Copy Code'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: const Text('Done'),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error: $e')),
+                  );
+                }
+              }
+            },
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _joinGroup(BuildContext context) async {
+    final controller = TextEditingController();
+
+    await showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Join Group'),
+        content: TextField(
+          controller: controller,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(
+            hintText: 'Enter invite code',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final code = controller.text.trim().toUpperCase();
+              if (code.isEmpty) return;
+
+              try {
+                final query = await FirebaseFirestore.instance
+                    .collection('groups')
+                    .where('inviteCode', isEqualTo: code)
+                    .limit(1)
+                    .get();
+
+                if (query.docs.isEmpty) {
+                  if (context.mounted) {
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Invalid invite code')),
+                    );
+                  }
+                  return;
+                }
+
+                final groupDoc = query.docs.first;
+
+                await FirebaseFirestore.instance
+                    .collection('users')
+                    .doc(account.id)
+                    .set({
+                  'groups': FieldValue.arrayUnion([groupDoc.id]),
+                }, SetOptions(merge: true));
+
+                if (context.mounted) {
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Joined group successfully')),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error: $e')),
+                  );
+                }
+              }
+            },
+            child: const Text('Join'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _leaveGroup(BuildContext context, String groupId) async {
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Leave group?'),
+            content: const Text('Are you sure you want to leave this group?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Leave'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+
+    if (!confirmed) return;
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(account.id)
+          .set({
+        'groups': FieldValue.arrayRemove([groupId]),
+      }, SetOptions(merge: true));
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Left group')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
+  }
+
+  void _goToHome(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      SlidePageRoute(
+        page: HomePage(
+          googleSignIn: googleSignIn,
+          account: account,
+        ),
+        slideFromRight: false,
+      ),
+    );
+  }
+
+  void _goToProfile(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      SlidePageRoute(
+        page: ProfilePage(
+          googleSignIn: googleSignIn,
+          account: account,
+        ),
+        slideFromRight: true,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final userDoc =
+        FirebaseFirestore.instance.collection('users').doc(account.id);
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: userDoc.snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(
+              child: Text('Something went wrong loading your groups.'),
+            ),
+          );
+        }
+
+        final data = snapshot.data?.data();
+        final groups = List<String>.from((data?['groups'] as List?) ?? []);
+
+        return Scaffold(
+          backgroundColor: const Color(0xFFF6F2FF),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFFF6F2FF),
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            centerTitle: true,
+            title: const Text(
+              'Your Groups',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1D123D),
+              ),
+            ),
+          ),
+          body: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            child: groups.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 120,
+                          height: 120,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE6DAFF),
+                            borderRadius: BorderRadius.circular(36),
+                          ),
+                          child: const Icon(
+                            Icons.group_outlined,
+                            size: 56,
+                            color: Color(0xFF8C6CFF),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        const Text(
+                          'No groups yet',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Create your first group or join one with an invite code.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 52,
+                                child: ElevatedButton(
+                                  onPressed: () => _createGroup(context),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF8C6CFF),
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(26),
+                                    ),
+                                    elevation: 0,
+                                  ),
+                                  child: const Text(
+                                    'Create Group',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: SizedBox(
+                                height: 52,
+                                child: OutlinedButton(
+                                  onPressed: () => _joinGroup(context),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF8C6CFF),
+                                    side: const BorderSide(
+                                      color: Color(0xFF8C6CFF),
+                                      width: 1.4,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(26),
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    'Join Group',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 52,
+                              child: ElevatedButton.icon(
+                                onPressed: () => _createGroup(context),
+                                icon: const Icon(Icons.add),
+                                label: const Text(
+                                  'Create',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF8C6CFF),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(26),
+                                  ),
+                                  elevation: 0,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SizedBox(
+                              height: 52,
+                              child: OutlinedButton.icon(
+                                onPressed: () => _joinGroup(context),
+                                icon: const Icon(Icons.login),
+                                label: const Text(
+                                  'Join by Code',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF8C6CFF),
+                                  side: const BorderSide(
+                                    color: Color(0xFF8C6CFF),
+                                    width: 1.4,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(26),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      Expanded(
+                        child: ListView.builder(
+                          itemCount: groups.length,
+                          itemBuilder: (context, index) {
+                            final groupId = groups[index];
+
+                            return FutureBuilder<
+                                DocumentSnapshot<Map<String, dynamic>>>(
+                              future: FirebaseFirestore.instance
+                                  .collection('groups')
+                                  .doc(groupId)
+                                  .get(),
+                              builder: (context, groupSnapshot) {
+                                String title = 'Loading...';
+                                String subtitle = groupId;
+
+                                if (groupSnapshot.hasData &&
+                                    groupSnapshot.data!.data() != null) {
+                                  final groupData = groupSnapshot.data!.data()!;
+                                  title =
+                                      (groupData['name'] as String?)?.trim().isNotEmpty ==
+                                              true
+                                          ? (groupData['name'] as String).trim()
+                                          : 'Unnamed Group';
+
+                                  final inviteCode =
+                                      groupData['inviteCode'] as String?;
+                                  subtitle = inviteCode != null &&
+                                          inviteCode.trim().isNotEmpty
+                                      ? 'Code: $inviteCode'
+                                      : groupId;
+                                }
+
+                                return Card(
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  child: ListTile(
+                                    leading: const Icon(
+                                      Icons.group,
+                                      color: Color(0xFF8C6CFF),
+                                    ),
+                                    title: Text(title),
+                                    subtitle: Text(subtitle),
+                                    trailing: TextButton(
+                                      onPressed: () =>
+                                          _leaveGroup(context, groupId),
+                                      child: const Text(
+                                        'Leave Group',
+                                        style: TextStyle(
+                                          color: Color(0xFFE57373),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+          bottomNavigationBar: BottomNavigationBar(
+            currentIndex: 1,
+            onTap: (index) {
+              if (index == 0) {
+                _goToHome(context);
+              } else if (index == 2) {
+                _goToProfile(context);
+              }
+            },
+            selectedItemColor: const Color(0xFF8C6CFF),
+            unselectedItemColor: Colors.grey.shade500,
+            showUnselectedLabels: true,
+            items: const [
+              BottomNavigationBarItem(
+                icon: Icon(Icons.home_outlined),
+                activeIcon: Icon(Icons.home),
+                label: 'Home',
+              ),
+              BottomNavigationBarItem(
+                icon: Icon(Icons.group_outlined),
+                activeIcon: Icon(Icons.group),
+                label: 'Groups',
+              ),
+              BottomNavigationBarItem(
+                icon: Icon(Icons.person_outline),
+                activeIcon: Icon(Icons.person),
                 label: 'Profile',
               ),
             ],
@@ -611,6 +1188,30 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _lastNameDraft;
   String? _photoUrlDraft;
 
+  void _goToHome(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      SlidePageRoute(
+        page: HomePage(
+          googleSignIn: widget.googleSignIn,
+          account: widget.account,
+        ),
+        slideFromRight: false,
+      ),
+    );
+  }
+
+  void _goToGroups(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      SlidePageRoute(
+        page: GroupsPage(
+          googleSignIn: widget.googleSignIn,
+          account: widget.account,
+        ),
+        slideFromRight: false,
+      ),
+    );
+  }
+
   Future<void> _saveProfile({
     required String firstName,
     required String lastName,
@@ -619,10 +1220,11 @@ class _ProfilePageState extends State<ProfilePage> {
     setState(() {
       _isSaving = true;
     });
+
     try {
-      final userDoc = FirebaseFirestore.instance
-          .collection('users')
-          .doc(widget.account.id);
+      final userDoc =
+          FirebaseFirestore.instance.collection('users').doc(widget.account.id);
+
       try {
         await userDoc.set(
           {
@@ -633,12 +1235,13 @@ class _ProfilePageState extends State<ProfilePage> {
           },
           SetOptions(merge: true),
         );
-        // Clear draft state after successful save
+
         setState(() {
           _firstNameDraft = null;
           _lastNameDraft = null;
           _photoUrlDraft = null;
         });
+
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -672,8 +1275,7 @@ class _ProfilePageState extends State<ProfilePage> {
           builder: (context) => AlertDialog(
             title: const Text('Delete account?'),
             content: const Text(
-              'This will remove your user record from the app. '
-              'You can sign in again later to recreate it.',
+              'This will remove your user record from the app. You can sign in again later to recreate it.',
             ),
             actions: [
               TextButton(
@@ -697,6 +1299,7 @@ class _ProfilePageState extends State<ProfilePage> {
     setState(() {
       _isDeleting = true;
     });
+
     try {
       try {
         await FirebaseFirestore.instance
@@ -715,8 +1318,7 @@ class _ProfilePageState extends State<ProfilePage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content:
-                  Text('Failed to delete account. Please try again later.'),
+              content: Text('Failed to delete account. Please try again later.'),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -733,6 +1335,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _editPhotoUrl(String currentUrl) async {
     final controller = TextEditingController(text: currentUrl);
+
     try {
       final result = await showDialog<String>(
         context: context,
@@ -789,8 +1392,7 @@ class _ProfilePageState extends State<ProfilePage> {
               child: const Text('Cancel'),
             ),
             TextButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(controller.text.trim()),
+              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
               child: const Text('Save'),
             ),
           ],
@@ -813,9 +1415,8 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
-    final userDocRef = FirebaseFirestore.instance
-        .collection('users')
-        .doc(widget.account.id);
+    final userDocRef =
+        FirebaseFirestore.instance.collection('users').doc(widget.account.id);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDocRef.snapshots(),
@@ -823,9 +1424,7 @@ class _ProfilePageState extends State<ProfilePage> {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             backgroundColor: Color(0xFFF6F2FF),
-            body: Center(
-              child: CircularProgressIndicator(),
-            ),
+            body: Center(child: CircularProgressIndicator()),
           );
         }
 
@@ -844,16 +1443,20 @@ class _ProfilePageState extends State<ProfilePage> {
             _firstNameDraft ?? (data?['firstName'] as String?) ?? '';
         final lastName =
             _lastNameDraft ?? (data?['lastName'] as String?) ?? '';
+
         final combinedName = [firstName, lastName]
             .where((part) => part.trim().isNotEmpty)
             .join(' ')
             .trim();
-        final fullName =
-            combinedName.isNotEmpty ? combinedName : (widget.account.displayName ?? '');
+
+        final fullName = combinedName.isNotEmpty
+            ? combinedName
+            : (widget.account.displayName ?? '');
+
         final email = (data?['email'] as String?) ?? widget.account.email;
         final groupsCount =
             (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
-        const postsCount = 0; // stub for now
+        const postsCount = 0;
 
         final photoUrl = _photoUrlDraft ??
             (data?['profilePicture'] as String?) ??
@@ -874,8 +1477,6 @@ class _ProfilePageState extends State<ProfilePage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(height: 24),
-
-                    // Big avatar + name + email
                     Center(
                       child: Column(
                         children: [
@@ -900,8 +1501,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                       photoUrl,
                                       fit: BoxFit.cover,
                                       errorBuilder:
-                                          (context, error, stackTrace) =>
-                                              Center(
+                                          (context, error, stackTrace) => Center(
                                         child: Text(
                                           initial,
                                           style: const TextStyle(
@@ -957,10 +1557,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ],
                       ),
                     ),
-
                     const SizedBox(height: 32),
-
-                    // Stats cards
                     Row(
                       children: [
                         Expanded(
@@ -1040,10 +1637,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                       ],
                     ),
-
                     const SizedBox(height: 32),
-
-                    // Account card
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(20),
@@ -1205,10 +1799,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ],
                       ),
                     ),
-
                     const SizedBox(height: 24),
-
-                    // Delete account button
                     SizedBox(
                       width: double.infinity,
                       height: 50,
@@ -1234,10 +1825,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                       ),
                     ),
-
                     const SizedBox(height: 12),
-
-                    // Log out button
                     SizedBox(
                       width: double.infinity,
                       height: 50,
@@ -1247,7 +1835,8 @@ class _ProfilePageState extends State<ProfilePage> {
                           if (!mounted) return;
                           Navigator.of(context).pushAndRemoveUntil(
                             MaterialPageRoute(
-                                builder: (_) => const LoginPage()),
+                              builder: (_) => const LoginPage(),
+                            ),
                             (route) => false,
                           );
                         },
@@ -1281,7 +1870,9 @@ class _ProfilePageState extends State<ProfilePage> {
             currentIndex: 2,
             onTap: (index) {
               if (index == 0) {
-                Navigator.of(context).pop();
+                _goToHome(context);
+              } else if (index == 1) {
+                _goToGroups(context);
               }
             },
             selectedItemColor: const Color(0xFF8C6CFF),
