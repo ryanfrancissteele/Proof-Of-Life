@@ -848,6 +848,18 @@ class GroupsPage extends StatelessWidget {
     }
   }
 
+  void _openGroup(BuildContext context, String groupId) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => GroupDetailPage(
+          googleSignIn: googleSignIn,
+          account: account,
+          groupId: groupId,
+        ),
+      ),
+    );
+  }
+
   void _goToHome(BuildContext context) {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
@@ -1100,9 +1112,33 @@ class GroupsPage extends StatelessWidget {
                                       : groupId;
                                 }
 
+                                // return Card(
+                                //   margin: const EdgeInsets.only(bottom: 12),
+                                //   child: ListTile(
+                                //     leading: const Icon(
+                                //       Icons.group,
+                                //       color: Color(0xFF8C6CFF),
+                                //     ),
+                                //     title: Text(title),
+                                //     subtitle: Text(subtitle),
+                                //     trailing: TextButton(
+                                //       onPressed: () =>
+                                //           _leaveGroup(context, groupId),
+                                //       child: const Text(
+                                //         'Leave Group',
+                                //         style: TextStyle(
+                                //           color: Color(0xFFE57373),
+                                //           fontWeight: FontWeight.w600,
+                                //         ),
+                                //       ),
+                                //     ),
+                                //   ),
+                                // );
+
                                 return Card(
                                   margin: const EdgeInsets.only(bottom: 12),
                                   child: ListTile(
+                                    onTap: () => _openGroup(context, groupId),
                                     leading: const Icon(
                                       Icons.group,
                                       color: Color(0xFF8C6CFF),
@@ -1110,8 +1146,7 @@ class GroupsPage extends StatelessWidget {
                                     title: Text(title),
                                     subtitle: Text(subtitle),
                                     trailing: TextButton(
-                                      onPressed: () =>
-                                          _leaveGroup(context, groupId),
+                                      onPressed: () => _leaveGroup(context, groupId),
                                       child: const Text(
                                         'Leave Group',
                                         style: TextStyle(
@@ -1162,6 +1197,783 @@ class GroupsPage extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+//individual groups' page class
+class GroupDetailPage extends StatelessWidget {
+  final GoogleSignIn googleSignIn;
+  final GoogleSignInAccount account;
+  final String groupId;
+
+  const GroupDetailPage({
+    super.key,
+    required this.googleSignIn,
+    required this.account,
+    required this.groupId,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final groupDoc =
+        FirebaseFirestore.instance.collection('groups').doc(groupId);
+
+    final membersStream = FirebaseFirestore.instance
+        .collection('users')
+        .where('groups', arrayContains: groupId)
+        .snapshots();
+
+    final now = DateTime.now();
+    final startOfToday = DateTime(now.year, now.month, now.day);
+    final startOfTomorrow = startOfToday.add(const Duration(days: 1));
+
+    final todaysPostsStream = FirebaseFirestore.instance
+        .collection('posts')
+        .where('groupId', isEqualTo: groupId)
+        .where(
+          'createdAt',
+          isGreaterThanOrEqualTo: Timestamp.fromDate(startOfToday),
+        )
+        .where(
+          'createdAt',
+          isLessThan: Timestamp.fromDate(startOfTomorrow),
+        )
+        .orderBy('createdAt', descending: true)
+        .snapshots();
+
+    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      future: groupDoc.get(),
+      builder: (context, groupSnapshot) {
+        if (groupSnapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        if (groupSnapshot.hasError ||
+            !groupSnapshot.hasData ||
+            !groupSnapshot.data!.exists ||
+            groupSnapshot.data!.data() == null) {
+          return Scaffold(
+            backgroundColor: const Color(0xFFF6F2FF),
+            appBar: AppBar(
+              backgroundColor: const Color(0xFFF6F2FF),
+              elevation: 0,
+              scrolledUnderElevation: 0,
+            ),
+            body: const Center(
+              child: Text('Could not load this group.'),
+            ),
+          );
+        }
+
+        final groupData = groupSnapshot.data!.data()!;
+        final groupName = (groupData['name'] as String?)?.trim().isNotEmpty == true
+            ? (groupData['name'] as String).trim()
+            : 'Unnamed Group';
+        final inviteCode = (groupData['inviteCode'] as String?) ?? 'No code';
+        final createdBy = (groupData['createdBy'] as String?) ?? '';
+
+        return Scaffold(
+          backgroundColor: const Color(0xFFF6F2FF),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFFF6F2FF),
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            title: Text(
+              groupName,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1D123D),
+              ),
+            ),
+          ),
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(24),
+                    gradient: const LinearGradient(
+                      colors: [
+                        Color(0xFFB57CFF),
+                        Color(0xFF8C6CFF),
+                        Color(0xFFF38EFF),
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        groupName,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Invite code: $inviteCode',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Created by: $createdBy',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        height: 44,
+                        child: ElevatedButton.icon(
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: inviteCode),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Invite code copied'),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.copy),
+                          label: const Text('Copy Invite Code'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF8C6CFF),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => GroupFeedPage(
+                                  groupId: groupId,
+                                  groupName: groupName,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.dynamic_feed_outlined),
+                          label: const Text(
+                            'View Group Feed',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF8C6CFF),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                const Text(
+                  'Members',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1D123D),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: membersStream,
+                  builder: (context, membersSnapshot) {
+                    if (membersSnapshot.connectionState ==
+                        ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+
+                    if (membersSnapshot.hasError) {
+                      return const Text('Could not load members.');
+                    }
+
+                    final memberDocs = membersSnapshot.data?.docs ?? [];
+
+                    if (memberDocs.isEmpty) {
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: const Text('No members found.'),
+                      );
+                    }
+
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${memberDocs.length} member${memberDocs.length == 1 ? '' : 's'}',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey.shade700,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          ...memberDocs.map((memberDoc) {
+                            final memberData = memberDoc.data();
+                            final firstName =
+                                (memberData['firstName'] as String?) ?? '';
+                            final lastName =
+                                (memberData['lastName'] as String?) ?? '';
+                            final email =
+                                (memberData['email'] as String?) ?? '';
+                            final profilePicture =
+                                (memberData['profilePicture'] as String?) ?? '';
+
+                            final fullName = [firstName, lastName]
+                                .where((part) => part.trim().isNotEmpty)
+                                .join(' ')
+                                .trim();
+
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 22,
+                                    backgroundColor:
+                                        const Color(0xFFB388FF),
+                                    backgroundImage: profilePicture.isNotEmpty
+                                        ? NetworkImage(profilePicture)
+                                        : null,
+                                    child: profilePicture.isEmpty
+                                        ? const Icon(
+                                            Icons.person,
+                                            color: Colors.white,
+                                          )
+                                        : null,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          fullName.isNotEmpty
+                                              ? fullName
+                                              : 'Unnamed User',
+                                          style: const TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Text(
+                                          email,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: Colors.grey.shade700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+
+                const SizedBox(height: 24),
+
+                const Text(
+                  "Today's Posts",
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1D123D),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: todaysPostsStream,
+                  builder: (context, postsSnapshot) {
+                    if (postsSnapshot.connectionState ==
+                        ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+
+                    if (postsSnapshot.hasError) {
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: const Text(
+                          'Could not load posts yet.',
+                        ),
+                      );
+                    }
+
+                    final postDocs = postsSnapshot.data?.docs ?? [];
+
+                    if (postDocs.isEmpty) {
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: const Text(
+                          'No proof-of-life posts have been shared in this group today yet.',
+                        ),
+                      );
+                    }
+
+                    return Column(
+                      children: postDocs.map((postDoc) {
+                        final postData = postDoc.data();
+                        final userName =
+                            (postData['userName'] as String?) ?? 'Unknown user';
+                        final caption =
+                            (postData['caption'] as String?) ?? '';
+                        final imageUrl =
+                            (postData['imageUrl'] as String?) ?? '';
+
+                        return Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                userName,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (caption.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  caption,
+                                  style: const TextStyle(fontSize: 14),
+                                ),
+                              ],
+                              if (imageUrl.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Image.network(
+                                    imageUrl,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) {
+                                      return Container(
+                                        height: 180,
+                                        color: const Color(0xFFF6F2FF),
+                                        alignment: Alignment.center,
+                                        child: const Text('Could not load image'),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class GroupFeedPage extends StatefulWidget {
+  final String groupId;
+  final String groupName;
+
+  const GroupFeedPage({
+    super.key,
+    required this.groupId,
+    required this.groupName,
+  });
+
+  @override
+  State<GroupFeedPage> createState() => _GroupFeedPageState();
+}
+
+class _GroupFeedPageState extends State<GroupFeedPage> {
+  late DateTime _selectedDay;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _selectedDay = DateTime(now.year, now.month, now.day);
+  }
+
+  String _formatDayHeader(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+
+    final cleanDate = DateTime(date.year, date.month, date.day);
+
+    if (cleanDate == today) return 'Today';
+    if (cleanDate == yesterday) return 'Yesterday';
+
+    const months = [
+      '',
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+
+    return '${months[date.month]} ${date.day}, ${date.year}';
+  }
+
+  String _formatTime(DateTime date) {
+    int hour = date.hour;
+    final minute = date.minute.toString().padLeft(2, '0');
+    final suffix = hour >= 12 ? 'PM' : 'AM';
+
+    hour = hour % 12;
+    if (hour == 0) hour = 12;
+
+    return '$hour:$minute $suffix';
+  }
+
+  Future<void> _pickDay() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDay,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+
+    if (picked != null) {
+      setState(() {
+        _selectedDay = DateTime(picked.year, picked.month, picked.day);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final startOfSelectedDay = DateTime(
+      _selectedDay.year,
+      _selectedDay.month,
+      _selectedDay.day,
+    );
+
+    final startOfNextDay = startOfSelectedDay.add(const Duration(days: 1));
+
+    final feedStream = FirebaseFirestore.instance
+        .collection('posts')
+        .where('groupId', isEqualTo: widget.groupId)
+        .where(
+          'createdAt',
+          isLessThan: Timestamp.fromDate(startOfNextDay),
+        )
+        .orderBy('createdAt', descending: true)
+        .snapshots();
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F2FF),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFFF6F2FF),
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: Text(
+          '${widget.groupName} Feed',
+          style: const TextStyle(
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF1D123D),
+          ),
+        ),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Starting from',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.grey,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatDayHeader(_selectedDay),
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF1D123D),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: _pickDay,
+                    icon: const Icon(Icons.calendar_month_outlined),
+                    label: const Text('Choose Day'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF8C6CFF),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: feedStream,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text('Could not load the group feed.'),
+                  );
+                }
+
+                final docs = snapshot.data?.docs ?? [];
+
+                if (docs.isEmpty) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'No posts found for this group yet.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+
+                final groupedPosts = <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+                final orderedDays = <String>[];
+
+                for (final doc in docs) {
+                  final data = doc.data();
+                  final timestamp = data['createdAt'] as Timestamp?;
+                  if (timestamp == null) continue;
+
+                  final date = timestamp.toDate();
+                  final dayKey = '${date.year}-${date.month}-${date.day}';
+
+                  if (!groupedPosts.containsKey(dayKey)) {
+                    groupedPosts[dayKey] = [];
+                    orderedDays.add(dayKey);
+                  }
+
+                  groupedPosts[dayKey]!.add(doc);
+                }
+
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  itemCount: orderedDays.length,
+                  itemBuilder: (context, index) {
+                    final dayKey = orderedDays[index];
+                    final dayPosts = groupedPosts[dayKey]!;
+                    final firstTimestamp =
+                        dayPosts.first.data()['createdAt'] as Timestamp;
+                    final dayDate = firstTimestamp.toDate();
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            _formatDayHeader(dayDate),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF1D123D),
+                            ),
+                          ),
+                        ),
+                        ...dayPosts.map((postDoc) {
+                          final post = postDoc.data();
+                          final userName =
+                              (post['userName'] as String?) ?? 'Unknown user';
+                          final caption = (post['caption'] as String?) ?? '';
+                          final imageUrl = (post['imageUrl'] as String?) ?? '';
+                          final timestamp = post['createdAt'] as Timestamp?;
+                          final postedAt = timestamp?.toDate();
+
+                          return Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.person,
+                                      color: Color(0xFF8C6CFF),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        userName,
+                                        style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    if (postedAt != null)
+                                      Text(
+                                        _formatTime(postedAt),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey.shade700,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                if (caption.isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    caption,
+                                    style: const TextStyle(fontSize: 14),
+                                  ),
+                                ],
+                                if (imageUrl.isNotEmpty) ...[
+                                  const SizedBox(height: 12),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(18),
+                                    child: Image.network(
+                                      imageUrl,
+                                      fit: BoxFit.cover,
+                                      errorBuilder:
+                                          (context, error, stackTrace) {
+                                        return Container(
+                                          height: 180,
+                                          color: const Color(0xFFF1EBFF),
+                                          alignment: Alignment.center,
+                                          child: const Text(
+                                            'Could not load image',
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
