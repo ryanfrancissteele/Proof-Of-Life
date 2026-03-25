@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,11 @@ import 'firebase_options.dart';
 import 'dart:io';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
+
+DateTime? _lastGroupAccessLossPopupAt;
+DateTime? _lastSelfLeaveAt;
+String? _lastSelfLeftGroupId;
+String? _lastSelfLeaveUserId;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -590,7 +596,7 @@ class HomePage extends StatelessWidget {
   }
 }
 
-class GroupsPage extends StatelessWidget {
+class GroupsPage extends StatefulWidget {
   final GoogleSignIn googleSignIn;
   final GoogleSignInAccount account;
 
@@ -599,6 +605,9 @@ class GroupsPage extends StatelessWidget {
     required this.googleSignIn,
     required this.account,
   });
+
+  @override
+  State<GroupsPage> createState() => _GroupsPageState();
 
   String _generateInviteCode({int length = 6}) {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -644,6 +653,7 @@ class GroupsPage extends StatelessWidget {
                   'createdBy': account.id,
                   'createdAt': FieldValue.serverTimestamp(),
                   'inviteCode': inviteCode,
+                  'bannedUserIds': <String>[],
                 });
 
                 await FirebaseFirestore.instance
@@ -777,6 +787,25 @@ class GroupsPage extends StatelessWidget {
                 }
 
                 final groupDoc = query.docs.first;
+                final groupData = groupDoc.data();
+                final bannedUserIdsRaw = groupData['bannedUserIds'];
+                final bannedUserIds = bannedUserIdsRaw is Iterable
+                    ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
+                    : <String>{};
+
+                if (bannedUserIds.contains(account.id)) {
+                  if (context.mounted) {
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'You have been banned from this group.',
+                        ),
+                      ),
+                    );
+                  }
+                  return;
+                }
 
                 await FirebaseFirestore.instance
                     .collection('users')
@@ -805,50 +834,6 @@ class GroupsPage extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  Future<void> _leaveGroup(BuildContext context, String groupId) async {
-    final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Leave group?'),
-            content: const Text('Are you sure you want to leave this group?'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Leave'),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-
-    if (!confirmed) return;
-
-    try {
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(account.id)
-          .set({
-        'groups': FieldValue.arrayRemove([groupId]),
-      }, SetOptions(merge: true));
-
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Left group')),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
-    }
   }
 
   void _openGroup(BuildContext context, String groupId) {
@@ -887,10 +872,17 @@ class GroupsPage extends StatelessWidget {
     );
   }
 
+}
+
+class _GroupsPageState extends State<GroupsPage> {
+  Set<String> _prevGroupIds = <String>{};
+  bool _hasInitializedGroupList = false;
+  bool _showingRemovalDialog = false;
+
   @override
   Widget build(BuildContext context) {
     final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(account.id);
+        FirebaseFirestore.instance.collection('users').doc(widget.account.id);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDoc.snapshots(),
@@ -913,6 +905,95 @@ class GroupsPage extends StatelessWidget {
 
         final data = snapshot.data?.data();
         final groups = List<String>.from((data?['groups'] as List?) ?? []);
+        final currentGroupIds = groups.toSet();
+
+        if (_hasInitializedGroupList && !_showingRemovalDialog) {
+          final removedGroupIds =
+              _prevGroupIds.difference(currentGroupIds).toList();
+          if (removedGroupIds.isNotEmpty) {
+            final recentlyHandledInGroupDetail =
+                _lastGroupAccessLossPopupAt != null &&
+                DateTime.now().difference(_lastGroupAccessLossPopupAt!) <
+                    const Duration(seconds: 3);
+            if (recentlyHandledInGroupDetail) {
+              _lastGroupAccessLossPopupAt = null;
+            } else {
+              _showingRemovalDialog = true;
+              final removedGroupId = removedGroupIds.first;
+
+              Future<void>(() async {
+                String groupName = 'a group';
+                bool wasBanned = false;
+                final wasSelfLeave = _lastSelfLeaveAt != null &&
+                    _lastSelfLeftGroupId == removedGroupId &&
+                    _lastSelfLeaveUserId == widget.account.id &&
+                    DateTime.now().difference(_lastSelfLeaveAt!) <
+                        const Duration(seconds: 4);
+
+                if (wasSelfLeave) {
+                  _lastSelfLeaveAt = null;
+                  _lastSelfLeftGroupId = null;
+                  _lastSelfLeaveUserId = null;
+                  if (mounted) {
+                    setState(() {
+                      _showingRemovalDialog = false;
+                    });
+                  } else {
+                    _showingRemovalDialog = false;
+                  }
+                  return;
+                }
+
+                try {
+                  final groupSnap = await FirebaseFirestore.instance
+                      .collection('groups')
+                      .doc(removedGroupId)
+                      .get();
+                  final groupData = groupSnap.data();
+                  final name = (groupData?['name'] as String?)?.trim() ?? '';
+                  if (name.isNotEmpty) groupName = name;
+
+                  final bannedUserIdsRaw = groupData?['bannedUserIds'];
+                  final bannedUserIds = bannedUserIdsRaw is Iterable
+                      ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
+                      : <String>{};
+                  wasBanned = bannedUserIds.contains(widget.account.id);
+                } catch (_) {}
+
+                if (!mounted) return;
+
+                await showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: Text(wasBanned ? 'You were banned' : 'You were removed'),
+                    content: Text(
+                      wasBanned
+                          ? 'You have been banned from $groupName.'
+                          : 'You have been removed from $groupName.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Back to Groups'),
+                      ),
+                    ],
+                  ),
+                );
+
+                if (mounted) {
+                  setState(() {
+                    _showingRemovalDialog = false;
+                  });
+                } else {
+                  _showingRemovalDialog = false;
+                }
+              });
+            }
+          }
+        }
+
+        _prevGroupIds = currentGroupIds;
+        _hasInitializedGroupList = true;
 
         return Scaffold(
           backgroundColor: const Color(0xFFF6F2FF),
@@ -973,7 +1054,7 @@ class GroupsPage extends StatelessWidget {
                               child: SizedBox(
                                 height: 52,
                                 child: ElevatedButton(
-                                  onPressed: () => _createGroup(context),
+                                  onPressed: () => widget._createGroup(context),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: const Color(0xFF8C6CFF),
                                     foregroundColor: Colors.white,
@@ -997,7 +1078,7 @@ class GroupsPage extends StatelessWidget {
                               child: SizedBox(
                                 height: 52,
                                 child: OutlinedButton(
-                                  onPressed: () => _joinGroup(context),
+                                  onPressed: () => widget._joinGroup(context),
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: const Color(0xFF8C6CFF),
                                     side: const BorderSide(
@@ -1032,7 +1113,7 @@ class GroupsPage extends StatelessWidget {
                             child: SizedBox(
                               height: 52,
                               child: ElevatedButton.icon(
-                                onPressed: () => _createGroup(context),
+                                onPressed: () => widget._createGroup(context),
                                 icon: const Icon(Icons.add),
                                 label: const Text(
                                   'Create',
@@ -1057,7 +1138,7 @@ class GroupsPage extends StatelessWidget {
                             child: SizedBox(
                               height: 52,
                               child: OutlinedButton.icon(
-                                onPressed: () => _joinGroup(context),
+                                onPressed: () => widget._joinGroup(context),
                                 icon: const Icon(Icons.login),
                                 label: const Text(
                                   'Join by Code',
@@ -1097,7 +1178,6 @@ class GroupsPage extends StatelessWidget {
                               builder: (context, groupSnapshot) {
                                 String title = 'Loading...';
                                 String subtitle = groupId;
-
                                 if (groupSnapshot.hasData &&
                                     groupSnapshot.data!.data() != null) {
                                   final groupData = groupSnapshot.data!.data()!;
@@ -1113,6 +1193,7 @@ class GroupsPage extends StatelessWidget {
                                           inviteCode.trim().isNotEmpty
                                       ? 'Code: $inviteCode'
                                       : groupId;
+
                                 }
 
                                 // return Card(
@@ -1141,22 +1222,17 @@ class GroupsPage extends StatelessWidget {
                                 return Card(
                                   margin: const EdgeInsets.only(bottom: 12),
                                   child: ListTile(
-                                    onTap: () => _openGroup(context, groupId),
+                                    onTap: () =>
+                                        widget._openGroup(context, groupId),
                                     leading: const Icon(
                                       Icons.group,
                                       color: Color(0xFF8C6CFF),
                                     ),
                                     title: Text(title),
                                     subtitle: Text(subtitle),
-                                    trailing: TextButton(
-                                      onPressed: () => _leaveGroup(context, groupId),
-                                      child: const Text(
-                                        'Leave Group',
-                                        style: TextStyle(
-                                          color: Color(0xFFE57373),
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
+                                    trailing: const Icon(
+                                      Icons.chevron_right,
+                                      color: Color(0xFFB8A8E6),
                                     ),
                                   ),
                                 );
@@ -1172,9 +1248,9 @@ class GroupsPage extends StatelessWidget {
             currentIndex: 1,
             onTap: (index) {
               if (index == 0) {
-                _goToHome(context);
+                widget._goToHome(context);
               } else if (index == 2) {
-                _goToProfile(context);
+                widget._goToProfile(context);
               }
             },
             selectedItemColor: const Color(0xFF8C6CFF),
@@ -1205,7 +1281,7 @@ class GroupsPage extends StatelessWidget {
 }
 
 //individual groups' page class
-class GroupDetailPage extends StatelessWidget {
+class GroupDetailPage extends StatefulWidget {
   final GoogleSignIn googleSignIn;
   final GoogleSignInAccount account;
   final String groupId;
@@ -1218,7 +1294,120 @@ class GroupDetailPage extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  State<GroupDetailPage> createState() => _GroupDetailPageState();
+
+  Future<bool> _confirmAction(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required String confirmLabel,
+  }) async {
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(title),
+            content: Text(message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(confirmLabel),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+
+    return confirmed;
+  }
+
+  Future<void> _leaveGroup(BuildContext context, String groupId) async {
+    try {
+      final groupSnap = await FirebaseFirestore.instance
+          .collection('groups')
+          .doc(groupId)
+          .get();
+      final groupData = groupSnap.data();
+      final createdBy = (groupData?['createdBy'] as String?) ?? '';
+
+      if (createdBy.trim().isNotEmpty && createdBy == account.id) {
+        if (context.mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              content: const Text(
+                'You must transfer ownership before leaving the group.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+        }
+        return;
+      }
+    } catch (_) {
+      // If leadership check fails, continue with normal leave flow.
+    }
+
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Leave group?'),
+            content: const Text('Are you sure you want to leave this group?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Leave'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+
+    if (!confirmed) return;
+
+    try {
+      // Mark intentional self-leave before any realtime updates arrive.
+      _lastSelfLeaveAt = DateTime.now();
+      _lastSelfLeftGroupId = groupId;
+      _lastSelfLeaveUserId = account.id;
+      // Also suppress immediate cross-page access-loss popup.
+      _lastGroupAccessLossPopupAt = DateTime.now();
+
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(account.id)
+          .set({
+        'groups': FieldValue.arrayRemove([groupId]),
+      }, SetOptions(merge: true));
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Left group')),
+        );
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
+  }
+
+  Widget buildPage(BuildContext context) {
     final groupDoc =
         FirebaseFirestore.instance.collection('groups').doc(groupId);
 
@@ -1245,8 +1434,8 @@ class GroupDetailPage extends StatelessWidget {
         .orderBy('createdAt', descending: true)
         .snapshots();
 
-    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future: groupDoc.get(),
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: groupDoc.snapshots(),
       builder: (context, groupSnapshot) {
         if (groupSnapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
@@ -1278,6 +1467,11 @@ class GroupDetailPage extends StatelessWidget {
             : 'Unnamed Group';
         final inviteCode = (groupData['inviteCode'] as String?) ?? 'No code';
         final createdBy = (groupData['createdBy'] as String?) ?? '';
+        final isLeader = createdBy.trim().isNotEmpty && createdBy == account.id;
+        final bannedUserIdsRaw = groupData['bannedUserIds'];
+        final bannedUserIds = bannedUserIdsRaw is Iterable
+            ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
+            : <String>{};
 
         return Scaffold(
           backgroundColor: const Color(0xFFF6F2FF),
@@ -1351,12 +1545,42 @@ class GroupDetailPage extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(
-                        'Created by: $createdBy',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                        ),
+                      FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                        future: createdBy.trim().isEmpty
+                            ? null
+                            : FirebaseFirestore.instance
+                                .collection('users')
+                                .doc(createdBy)
+                                .get(),
+                        builder: (context, creatorSnapshot) {
+                          String creatorName = 'Unknown';
+
+                          final data = creatorSnapshot.data?.data();
+                          final firstName =
+                              (data?['firstName'] as String?)?.trim() ?? '';
+                          final lastName =
+                              (data?['lastName'] as String?)?.trim() ?? '';
+                          final combined =
+                              [firstName, lastName].where((s) => s.isNotEmpty).join(' ');
+
+                          if (combined.isNotEmpty) {
+                            creatorName = combined;
+                          }
+
+                          if (creatorSnapshot.connectionState ==
+                                  ConnectionState.waiting &&
+                              createdBy.trim().isNotEmpty) {
+                            creatorName = 'Loading...';
+                          }
+
+                          return Text(
+                            'Owned by: $creatorName',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 16),
                       SizedBox(
@@ -1490,6 +1714,9 @@ class GroupDetailPage extends StatelessWidget {
                                 (memberData['email'] as String?) ?? '';
                             final profilePicture =
                                 (memberData['profilePicture'] as String?) ?? '';
+                            final memberId = memberDoc.id;
+                            final isMemberLeader =
+                                createdBy.trim().isNotEmpty && memberId == createdBy;
 
                             final fullName = [firstName, lastName]
                                 .where((part) => part.trim().isNotEmpty)
@@ -1536,9 +1763,143 @@ class GroupDetailPage extends StatelessWidget {
                                             color: Colors.grey.shade700,
                                           ),
                                         ),
+                                        if (isMemberLeader) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Leader',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
+                                  if (isLeader &&
+                                      memberId != account.id &&
+                                      memberId != createdBy)
+                                    PopupMenuButton<String>(
+                                      tooltip: 'Member actions',
+                                      onSelected: (action) async {
+                                        if (action == 'remove') {
+                                          final confirmed = await _confirmAction(
+                                            context,
+                                            title: 'Remove member?',
+                                            message:
+                                                'This will remove the member from the group. They can re-join later with the invite code.',
+                                            confirmLabel: 'Remove',
+                                          );
+                                          if (!confirmed) return;
+                                          await FirebaseFirestore.instance
+                                              .collection('users')
+                                              .doc(memberId)
+                                              .set({
+                                            'groups':
+                                                FieldValue.arrayRemove([groupId]),
+                                          }, SetOptions(merge: true));
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text('Member removed'),
+                                              ),
+                                            );
+                                          }
+                                        }
+
+                                        if (action == 'ban') {
+                                          final confirmed = await _confirmAction(
+                                            context,
+                                            title: 'Ban member?',
+                                            message:
+                                                'This will remove them from the group and prevent them from joining again until you unban them.',
+                                            confirmLabel: 'Ban',
+                                          );
+                                          if (!confirmed) return;
+                                          final batch = FirebaseFirestore.instance
+                                              .batch();
+                                          final groupRef = FirebaseFirestore
+                                              .instance
+                                              .collection('groups')
+                                              .doc(groupId);
+                                          final userRef = FirebaseFirestore.instance
+                                              .collection('users')
+                                              .doc(memberId);
+                                          batch.set(
+                                            groupRef,
+                                            {
+                                              'bannedUserIds': FieldValue
+                                                  .arrayUnion([memberId]),
+                                            },
+                                            SetOptions(merge: true),
+                                          );
+                                          batch.set(
+                                            userRef,
+                                            {
+                                              'groups': FieldValue.arrayRemove(
+                                                [groupId],
+                                              ),
+                                            },
+                                            SetOptions(merge: true),
+                                          );
+                                          await batch.commit();
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text('Member banned'),
+                                              ),
+                                            );
+                                          }
+                                        }
+
+                                        if (action == 'transfer') {
+                                          final confirmed = await _confirmAction(
+                                            context,
+                                            title: 'Transfer ownership?',
+                                            message:
+                                                'This will make this member the new group leader. You will lose leader permissions immediately.',
+                                            confirmLabel: 'Transfer',
+                                          );
+                                          if (!confirmed) return;
+
+                                          await FirebaseFirestore.instance
+                                              .collection('groups')
+                                              .doc(groupId)
+                                              .set(
+                                            {'createdBy': memberId},
+                                            SetOptions(merge: true),
+                                          );
+
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'Ownership transferred',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        }
+                                      },
+                                      itemBuilder: (context) => const [
+                                        PopupMenuItem(
+                                          value: 'remove',
+                                          child: Text('Remove from group'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'ban',
+                                          child: Text('Ban from group'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'transfer',
+                                          child: Text('Transfer ownership'),
+                                        ),
+                                      ],
+                                    ),
                                 ],
                               ),
                             );
@@ -1548,6 +1909,93 @@ class GroupDetailPage extends StatelessWidget {
                     );
                   },
                 ),
+
+                if (isLeader && bannedUserIds.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Banned',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1D123D),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: bannedUserIds.map((bannedUserId) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: FutureBuilder<
+                              DocumentSnapshot<Map<String, dynamic>>>(
+                            future: FirebaseFirestore.instance
+                                .collection('users')
+                                .doc(bannedUserId)
+                                .get(),
+                            builder: (context, bannedSnapshot) {
+                              final data = bannedSnapshot.data?.data();
+                              final firstName =
+                                  (data?['firstName'] as String?)?.trim() ?? '';
+                              final lastName =
+                                  (data?['lastName'] as String?)?.trim() ?? '';
+                              final combined = [firstName, lastName]
+                                  .where((s) => s.isNotEmpty)
+                                  .join(' ')
+                                  .trim();
+                              final label = combined.isNotEmpty
+                                  ? combined
+                                  : (data?['email'] as String?)?.trim().isNotEmpty ==
+                                          true
+                                      ? (data?['email'] as String).trim()
+                                      : bannedUserId;
+
+                              return Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      label,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () async {
+                                      await FirebaseFirestore.instance
+                                          .collection('groups')
+                                          .doc(groupId)
+                                          .set({
+                                        'bannedUserIds':
+                                            FieldValue.arrayRemove([bannedUserId]),
+                                      }, SetOptions(merge: true));
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Member unbanned'),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    child: const Text('Unban'),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
 
                 const SizedBox(height: 24),
 
@@ -1659,12 +2107,138 @@ class GroupDetailPage extends StatelessWidget {
                     );
                   },
                 ),
+
+                const SizedBox(height: 24),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _leaveGroup(context, groupId),
+                    icon: const Icon(Icons.logout),
+                    label: const Text(
+                      'Leave group',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFE57373),
+                      side: const BorderSide(
+                        color: Color(0xFFE57373),
+                        width: 1.4,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(26),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
         );
       },
     );
+  }
+}
+
+class _GroupDetailPageState extends State<GroupDetailPage> {
+  bool _handledAccessLoss = false;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _groupSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+
+  @override
+  void initState() {
+    super.initState();
+
+    final groupDoc = FirebaseFirestore.instance
+        .collection('groups')
+        .doc(widget.groupId);
+    final userDoc = FirebaseFirestore.instance
+        .collection('users')
+        .doc(widget.account.id);
+
+    _groupSub = groupDoc.snapshots().listen((snap) async {
+      if (_handledAccessLoss || !mounted) return;
+      final data = snap.data();
+      final bannedUserIdsRaw = data?['bannedUserIds'];
+      final bannedUserIds = bannedUserIdsRaw is Iterable
+          ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
+          : <String>{};
+
+      if (bannedUserIds.contains(widget.account.id)) {
+        _handledAccessLoss = true;
+        await _showAccessLostDialog(
+          title: 'You were banned',
+          message: 'You have been banned from this group.',
+        );
+      }
+    });
+
+    _userSub = userDoc.snapshots().listen((snap) async {
+      if (_handledAccessLoss || !mounted) return;
+      final data = snap.data();
+      final groups = List<String>.from((data?['groups'] as List?) ?? []);
+      if (!groups.contains(widget.groupId)) {
+        final wasSelfLeave = _lastSelfLeaveAt != null &&
+            _lastSelfLeftGroupId == widget.groupId &&
+            _lastSelfLeaveUserId == widget.account.id &&
+            DateTime.now().difference(_lastSelfLeaveAt!) <
+                const Duration(seconds: 4);
+        if (wasSelfLeave) {
+          _lastSelfLeaveAt = null;
+          _lastSelfLeftGroupId = null;
+          _lastSelfLeaveUserId = null;
+          return;
+        }
+        _handledAccessLoss = true;
+        await _showAccessLostDialog(
+          title: 'You were removed',
+          message: 'You have been removed from this group.',
+        );
+      }
+    });
+  }
+
+  Future<void> _showAccessLostDialog({
+    required String title,
+    required String message,
+  }) async {
+    if (!mounted) return;
+    _lastGroupAccessLossPopupAt = DateTime.now();
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Back to Groups'),
+          ),
+        ],
+      ),
+    );
+
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _groupSub?.cancel();
+    _userSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.buildPage(context);
   }
 }
 
