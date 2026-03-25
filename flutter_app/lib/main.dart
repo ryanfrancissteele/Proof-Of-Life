@@ -65,12 +65,263 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const basePurple = Color(0xFF8C6CFF);
+    const deepInk = Color(0xFF1D123D);
     return MaterialApp(
       title: 'Proof of Life',
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8C6CFF)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: basePurple,
+          brightness: Brightness.light,
+          primary: basePurple,
+          secondary: const Color(0xFFB57CFF),
+        ),
+        scaffoldBackgroundColor: Colors.transparent,
+        textTheme: const TextTheme(
+          displayLarge: TextStyle(
+            fontSize: 44,
+            height: 1.05,
+            fontWeight: FontWeight.w800,
+            color: deepInk,
+            letterSpacing: -0.8,
+          ),
+          displayMedium: TextStyle(
+            fontSize: 36,
+            height: 1.08,
+            fontWeight: FontWeight.w800,
+            color: deepInk,
+            letterSpacing: -0.5,
+          ),
+          headlineLarge: TextStyle(
+            fontSize: 30,
+            height: 1.12,
+            fontWeight: FontWeight.w800,
+            color: deepInk,
+          ),
+          headlineMedium: TextStyle(
+            fontSize: 24,
+            height: 1.15,
+            fontWeight: FontWeight.w700,
+            color: deepInk,
+          ),
+          titleLarge: TextStyle(
+            fontSize: 20,
+            height: 1.2,
+            fontWeight: FontWeight.w700,
+            color: deepInk,
+          ),
+          titleMedium: TextStyle(
+            fontSize: 17,
+            height: 1.25,
+            fontWeight: FontWeight.w600,
+            color: deepInk,
+          ),
+          bodyLarge: TextStyle(
+            fontSize: 16,
+            height: 1.35,
+            fontWeight: FontWeight.w500,
+            color: deepInk,
+          ),
+          bodyMedium: TextStyle(
+            fontSize: 14,
+            height: 1.4,
+            color: deepInk,
+          ),
+          labelLarge: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.1,
+          ),
+          labelMedium: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.1,
+          ),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: deepInk,
+          titleTextStyle: TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.w700,
+            color: deepInk,
+          ),
+        ),
+        cardTheme: CardThemeData(
+          color: Colors.white.withValues(alpha: 0.82),
+          shadowColor: const Color(0x241D123D),
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: Color(0xFFE6DAFF)),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white.withValues(alpha: 0.95),
+          labelStyle: const TextStyle(
+            color: deepInk,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+          hintStyle: TextStyle(
+            color: deepInk.withValues(alpha: 0.45),
+            fontSize: 14,
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 17,
+          ),
+          floatingLabelStyle: const TextStyle(
+            color: basePurple,
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: const BorderSide(color: Color(0xFFE6DAFF)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: const BorderSide(color: basePurple, width: 1.6),
+          ),
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: basePurple,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            minimumSize: const Size.fromHeight(54),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            textStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.1,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(26),
+            ),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: deepInk,
+            backgroundColor: Colors.white.withValues(alpha: 0.65),
+            minimumSize: const Size.fromHeight(54),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            textStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.1,
+            ),
+            side: const BorderSide(color: Color(0xFFE6DAFF)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(26),
+            ),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: basePurple,
+            textStyle: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        segmentedButtonTheme: SegmentedButtonThemeData(
+          style: ButtonStyle(
+            backgroundColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) {
+                return const Color(0xFFECE4FF);
+              }
+              return Colors.white.withValues(alpha: 0.7);
+            }),
+            foregroundColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return deepInk;
+              return deepInk.withValues(alpha: 0.85);
+            }),
+            side: const WidgetStatePropertyAll(
+              BorderSide(color: Color(0xFFD8C7FF), width: 1.3),
+            ),
+            textStyle: const WidgetStatePropertyAll(
+              TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(28),
+              ),
+            ),
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            ),
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: deepInk.withValues(alpha: 0.92),
+          contentTextStyle: const TextStyle(color: Colors.white),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+        bottomNavigationBarTheme: const BottomNavigationBarThemeData(
+          backgroundColor: Colors.transparent,
+          selectedItemColor: basePurple,
+          unselectedItemColor: Color(0xFF7D7597),
+          elevation: 0,
+          type: BottomNavigationBarType.fixed,
+        ),
         useMaterial3: true,
       ),
+      builder: (context, child) {
+        return DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Color(0xFFF8F5FF),
+                Color(0xFFEDE4FF),
+                Color(0xFFF8EEFF),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+          child: Stack(
+            children: [
+              Positioned(
+                top: -120,
+                right: -120,
+                child: Container(
+                  width: 300,
+                  height: 300,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [Color(0x66B57CFF), Color(0x00B57CFF)],
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: -120,
+                left: -80,
+                child: Container(
+                  width: 280,
+                  height: 280,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [Color(0x55F38EFF), Color(0x00F38EFF)],
+                    ),
+                  ),
+                ),
+              ),
+              if (child != null) child,
+            ],
+          ),
+        );
+      },
       debugShowCheckedModeBanner: false,
       home: const AuthGate(),
     );
@@ -391,7 +642,7 @@ class _VerifyEmailPageState extends State<VerifyEmailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F2FF),
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -561,7 +812,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F2FF),
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Stack(
           children: [
@@ -880,9 +1131,9 @@ class _EmailAuthPageState extends State<EmailAuthPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F2FF),
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF6F2FF),
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         title: Text(_isLogin ? 'Log in' : 'Sign up'),
@@ -1116,7 +1367,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F2FF),
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -1296,7 +1547,7 @@ class HomePage extends StatelessWidget {
             (data?['profilePicture'] as String?) ?? session.photoUrl;
 
         return Scaffold(
-          backgroundColor: const Color(0xFFF6F2FF),
+          backgroundColor: Colors.transparent,
           body: SafeArea(
             child: SingleChildScrollView(
               child: Padding(
@@ -1923,9 +2174,9 @@ class _GroupsPageState extends State<GroupsPage> {
         _hasInitializedGroupList = true;
 
         return Scaffold(
-          backgroundColor: const Color(0xFFF6F2FF),
+          backgroundColor: Colors.transparent,
           appBar: AppBar(
-            backgroundColor: const Color(0xFFF6F2FF),
+            backgroundColor: Colors.transparent,
             elevation: 0,
             scrolledUnderElevation: 0,
             centerTitle: true,
@@ -2376,9 +2627,9 @@ class GroupDetailPage extends StatefulWidget {
             !groupSnapshot.data!.exists ||
             groupSnapshot.data!.data() == null) {
           return Scaffold(
-            backgroundColor: const Color(0xFFF6F2FF),
+            backgroundColor: Colors.transparent,
             appBar: AppBar(
-              backgroundColor: const Color(0xFFF6F2FF),
+              backgroundColor: Colors.transparent,
               elevation: 0,
               scrolledUnderElevation: 0,
             ),
@@ -2401,9 +2652,9 @@ class GroupDetailPage extends StatefulWidget {
             : <String>{};
 
         return Scaffold(
-          backgroundColor: const Color(0xFFF6F2FF),
+          backgroundColor: Colors.transparent,
           appBar: AppBar(
-            backgroundColor: const Color(0xFFF6F2FF),
+            backgroundColor: Colors.transparent,
             elevation: 0,
             scrolledUnderElevation: 0,
             title: Text(
@@ -3269,9 +3520,9 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
         .snapshots();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F2FF),
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF6F2FF),
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         title: Text(
@@ -3669,9 +3920,9 @@ class _CreatePostPageState extends State<CreatePostPage> {
     final todayPrompt = _dailyPromptFor(now);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F2FF),
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF6F2FF),
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         title: const Text(
@@ -4143,7 +4394,7 @@ class _ProfilePageState extends State<ProfilePage> {
             .toUpperCase();
 
         return Scaffold(
-          backgroundColor: const Color(0xFFF6F2FF),
+          backgroundColor: Colors.transparent,
           body: SafeArea(
             child: SingleChildScrollView(
               child: Padding(
