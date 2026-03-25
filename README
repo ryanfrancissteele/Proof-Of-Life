@@ -1,2 +1,2 @@
 To run, run from flutter_app directory (cd into it). either use android studio (start emulator then 'flutter run' in terminal) OR 
- flutter run -d chrome and then open dev tools (inspect), Ctrl+shift+M and select mobile device to see the layout. to see all emulator options, just use 'flutter run'
+ 'flutter run -d chrome' and then open dev tools (inspect), Ctrl+shift+M and select mobile device to see the layout. to see all emulator options, just use 'flutter run'

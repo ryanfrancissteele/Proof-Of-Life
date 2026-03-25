@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
@@ -64,83 +66,476 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Google Login Demo',
+      title: 'Proof of Life',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8C6CFF)),
         useMaterial3: true,
       ),
       debugShowCheckedModeBanner: false,
-      home: const LoginPage(),
+      home: const AuthGate(),
     );
   }
 }
 
-class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
 
   @override
-  State<LoginPage> createState() => _LoginPageState();
+  State<AuthGate> createState() => _AuthGateState();
 }
 
-class _LoginPageState extends State<LoginPage> {
+class _AuthGateState extends State<AuthGate> {
+  late final AppAuth _auth;
+
+  @override
+  void initState() {
+    super.initState();
+    _auth = AppAuth()..init();
+    _auth.addListener(_onAuthChanged);
+  }
+
+  @override
+  void dispose() {
+    _auth.removeListener(_onAuthChanged);
+    _auth.dispose();
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = _auth.session;
+    if (_auth.isInitializing) {
+      return const Scaffold(
+        backgroundColor: Color(0xFFF6F2FF),
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (session == null) {
+      return LoginPage(auth: _auth);
+    }
+
+    if (session.isPasswordUser && !session.isEmailVerified) {
+      return VerifyEmailPage(auth: _auth, session: session);
+    }
+
+    return OnboardingGate(auth: _auth, session: session);
+  }
+}
+
+class AppSession {
+  final String userId;
+  final String email;
+  final String? photoUrl;
+  final String provider; // "google" | "password"
+  final GoogleSignIn? googleSignIn;
+  final GoogleSignInAccount? googleAccount;
+  final User? firebaseUser;
+
+  const AppSession({
+    required this.userId,
+    required this.email,
+    required this.provider,
+    this.photoUrl,
+    this.googleSignIn,
+    this.googleAccount,
+    this.firebaseUser,
+  });
+
+  bool get isPasswordUser => provider == 'password';
+  bool get isEmailVerified => !isPasswordUser || (firebaseUser?.emailVerified ?? false);
+
+  Future<void> signOut() async {
+    if (provider == 'google') {
+      await googleSignIn?.signOut();
+    }
+    if (provider == 'password') {
+      await FirebaseAuth.instance.signOut();
+    }
+  }
+}
+
+class AppAuth extends ChangeNotifier {
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     clientId:
         '1045519295793-9ue622n8h5sg4ek3n6n2dtj1oh532571.apps.googleusercontent.com',
     scopes: ['email', 'profile'],
   );
 
-  bool _isSigningIn = false;
-  String? _errorMessage;
+  StreamSubscription<User?>? _firebaseSub;
+  StreamSubscription<GoogleSignInAccount?>? _googleSub;
+  bool _isDisposed = false;
 
-  Future<void> _saveUserToFirestore(GoogleSignInAccount account) async {
-    try {
-      if (account.id.isEmpty) {
-        debugPrint('Error: Google account ID is empty');
+  bool isInitializing = true;
+  AppSession? session;
+
+  void _safeNotify() {
+    if (_isDisposed) return;
+    notifyListeners();
+  }
+
+  void init() {
+    _firebaseSub = FirebaseAuth.instance.authStateChanges().listen((user) async {
+      if (_isDisposed) return;
+      if (user == null) {
+        if (session?.provider == 'password') {
+          session = null;
+          _safeNotify();
+        }
         return;
       }
 
-      final userDoc =
-          FirebaseFirestore.instance.collection('users').doc(account.id);
+      final email = (user.email ?? '').trim();
+      session = AppSession(
+        userId: user.uid,
+        email: email,
+        provider: 'password',
+        firebaseUser: user,
+        photoUrl: user.photoURL,
+      );
 
-      final existingSnap = await userDoc.get();
-      final existingData = existingSnap.data() ?? <String, dynamic>{};
+      await _ensurePasswordUserDoc(user);
+      _safeNotify();
+    });
 
-      final displayName = account.displayName ?? '';
-      final nameParts = displayName.trim().split(' ');
-      final parsedFirst = nameParts.isNotEmpty ? nameParts.first : '';
-      final parsedLast =
-          nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
-
-      final firstName =
-          (existingData['firstName'] as String?)?.trim().isNotEmpty == true
-              ? (existingData['firstName'] as String).trim()
-              : parsedFirst;
-
-      final lastName =
-          (existingData['lastName'] as String?)?.trim().isNotEmpty == true
-              ? (existingData['lastName'] as String).trim()
-              : parsedLast;
-
-      final Map<String, dynamic> payload = {
-        'firstName': firstName,
-        'lastName': lastName,
-        'email': account.email,
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
-
-      if (!existingSnap.exists) {
-        payload['groups'] = <String>[];
-        payload['profilePicture'] = account.photoUrl ?? '';
+    _googleSub = _googleSignIn.onCurrentUserChanged.listen((account) async {
+      if (_isDisposed) return;
+      if (account == null) {
+        if (session?.provider == 'google') {
+          session = null;
+          _safeNotify();
+        }
+        return;
       }
 
-      await userDoc.set(payload, SetOptions(merge: true));
-      debugPrint('User saved successfully to Firestore');
-    } catch (e, stackTrace) {
-      debugPrint('Error saving user to Firestore: $e');
-      debugPrint('Stack trace: $stackTrace');
-      rethrow;
-    }
+      session = AppSession(
+        userId: account.id,
+        email: account.email,
+        provider: 'google',
+        googleSignIn: _googleSignIn,
+        googleAccount: account,
+        photoUrl: account.photoUrl,
+      );
+
+      await _saveGoogleUserToFirestore(account);
+      _safeNotify();
+    });
+
+    // Avoid auto-triggering web Google auth flows (One Tap/FedCM)
+    // whenever the auth gate rebuilds (e.g., right after logout).
+    // Users can still explicitly sign in via "Continue with Google".
+    isInitializing = false;
+    _safeNotify();
   }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    _firebaseSub?.cancel();
+    _googleSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _saveGoogleUserToFirestore(GoogleSignInAccount account) async {
+    final userDoc = FirebaseFirestore.instance.collection('users').doc(account.id);
+
+    final existingSnap = await userDoc.get();
+    final existingData = existingSnap.data() ?? <String, dynamic>{};
+
+    final displayName = account.displayName ?? '';
+    final nameParts = displayName.trim().split(' ');
+    final parsedFirst = nameParts.isNotEmpty ? nameParts.first : '';
+    final parsedLast = nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
+
+    final firstName =
+        (existingData['firstName'] as String?)?.trim().isNotEmpty == true
+            ? (existingData['firstName'] as String).trim()
+            : parsedFirst;
+
+    final lastName = (existingData['lastName'] as String?)?.trim().isNotEmpty ==
+            true
+        ? (existingData['lastName'] as String).trim()
+        : parsedLast;
+
+    final Map<String, dynamic> payload = {
+      'firstName': firstName,
+      'lastName': lastName,
+      'email': account.email,
+      'authProvider': 'google',
+      'emailVerified': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+
+    if (!existingSnap.exists) {
+      payload['groups'] = <String>[];
+      payload['profilePicture'] = account.photoUrl ?? '';
+      payload['onboardingComplete'] =
+          firstName.trim().isNotEmpty && lastName.trim().isNotEmpty;
+      payload['createdAt'] = FieldValue.serverTimestamp();
+    }
+
+    await userDoc.set(payload, SetOptions(merge: true));
+  }
+
+  Future<void> _ensurePasswordUserDoc(User user) async {
+    final doc = FirebaseFirestore.instance.collection('users').doc(user.uid);
+    final snap = await doc.get();
+    if (snap.exists) return;
+
+    await doc.set({
+      'firstName': '',
+      'lastName': '',
+      'email': (user.email ?? '').trim(),
+      'groups': <String>[],
+      'profilePicture': user.photoURL ?? '',
+      'authProvider': 'password',
+      'emailVerified': user.emailVerified,
+      'onboardingComplete': false,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> signInWithGoogle() async {
+    await _googleSignIn.signIn();
+  }
+
+  Future<void> signInWithEmail({
+    required String email,
+    required String password,
+  }) async {
+    await FirebaseAuth.instance.signInWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
+  }
+
+  Future<void> signUpWithEmail({
+    required String email,
+    required String password,
+  }) async {
+    final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
+
+    final user = cred.user;
+    if (user == null) return;
+
+    await user.sendEmailVerification();
+    await _ensurePasswordUserDoc(user);
+    session = AppSession(
+      userId: user.uid,
+      email: (user.email ?? '').trim(),
+      provider: 'password',
+      firebaseUser: user,
+      photoUrl: user.photoURL,
+    );
+    _safeNotify();
+  }
+
+  Future<void> resendVerificationEmail() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    await user.sendEmailVerification();
+  }
+
+  Future<void> refreshEmailVerification() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    await user.reload();
+    final refreshed = FirebaseAuth.instance.currentUser;
+    if (refreshed == null) return;
+
+    session = AppSession(
+      userId: refreshed.uid,
+      email: (refreshed.email ?? '').trim(),
+      provider: 'password',
+      firebaseUser: refreshed,
+      photoUrl: refreshed.photoURL,
+    );
+
+    await FirebaseFirestore.instance.collection('users').doc(refreshed.uid).set({
+      'emailVerified': refreshed.emailVerified,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    _safeNotify();
+  }
+
+  Future<void> signOut() async {
+    final current = session;
+    session = null;
+    _safeNotify();
+    await current?.signOut();
+  }
+}
+
+class VerifyEmailPage extends StatefulWidget {
+  final AppAuth auth;
+  final AppSession session;
+  const VerifyEmailPage({super.key, required this.auth, required this.session});
+
+  @override
+  State<VerifyEmailPage> createState() => _VerifyEmailPageState();
+}
+
+class _VerifyEmailPageState extends State<VerifyEmailPage> {
+  bool _busy = false;
+  String? _msg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F2FF),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 12),
+              const Text(
+                'Verify your email',
+                style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'We sent a verification link to\n${widget.session.email}',
+                style: TextStyle(fontSize: 14, color: Colors.grey.shade800),
+              ),
+              const SizedBox(height: 20),
+              if (_msg != null) ...[
+                Text(
+                  _msg!,
+                  style: TextStyle(
+                    color: _msg!.toLowerCase().contains('verified')
+                        ? const Color(0xFF1D123D)
+                        : Colors.red,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              const Spacer(),
+              SizedBox(
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          setState(() {
+                            _busy = true;
+                            _msg = null;
+                          });
+                          try {
+                            await widget.auth.refreshEmailVerification();
+                            final nowVerified =
+                                widget.auth.session?.isEmailVerified == true;
+                            setState(() {
+                              _msg = nowVerified
+                                  ? 'Email verified — continuing…'
+                                  : 'Not verified yet. Please click the link in your inbox and try again.';
+                            });
+                          } catch (e) {
+                            setState(() => _msg = 'Could not refresh: $e');
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF8C6CFF),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(26),
+                    ),
+                    elevation: 0,
+                  ),
+                  child: Text(_busy ? 'Checking…' : 'I verified my email'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        setState(() {
+                          _busy = true;
+                          _msg = null;
+                        });
+                        try {
+                          await widget.auth.resendVerificationEmail();
+                          setState(() => _msg = 'Verification email resent.');
+                        } catch (e) {
+                          setState(() => _msg = 'Could not resend: $e');
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
+                      },
+                child: const Text('Resend email'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => widget.auth.signOut(),
+                child: const Text('Sign out'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class OnboardingGate extends StatelessWidget {
+  final AppAuth auth;
+  final AppSession session;
+  const OnboardingGate({super.key, required this.auth, required this.session});
+
+  @override
+  Widget build(BuildContext context) {
+    final userDoc =
+        FirebaseFirestore.instance.collection('users').doc(session.userId);
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: userDoc.snapshots(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFF6F2FF),
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        final data = snap.data?.data() ?? <String, dynamic>{};
+        final onboardingComplete = data['onboardingComplete'] == true ||
+            (((data['firstName'] as String?) ?? '').trim().isNotEmpty &&
+                ((data['lastName'] as String?) ?? '').trim().isNotEmpty);
+
+        if (!onboardingComplete) {
+          return OnboardingPage(auth: auth, session: session);
+        }
+
+        return HomePage(session: session, auth: auth);
+      },
+    );
+  }
+}
+
+class LoginPage extends StatefulWidget {
+  final AppAuth auth;
+  const LoginPage({super.key, required this.auth});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  bool _isSigningIn = false;
+  String? _errorMessage;
 
   Future<void> _handleSignIn() async {
     setState(() {
@@ -149,35 +544,17 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
-      final account = await _googleSignIn.signIn();
-
-      if (account == null) {
-        setState(() {
-          _isSigningIn = false;
-        });
-        return;
-      }
-
-      try {
-        await _saveUserToFirestore(account);
-      } catch (e) {
-        debugPrint('Failed to save user to Firestore: $e');
-      }
-
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => HomePage(
-            googleSignIn: _googleSignIn,
-            account: account,
-          ),
-        ),
-      );
+      await widget.auth.signInWithGoogle();
     } catch (e) {
       setState(() {
         _errorMessage = 'Sign-in failed: $e';
-        _isSigningIn = false;
       });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSigningIn = false;
+        });
+      }
     }
   }
 
@@ -225,7 +602,7 @@ class _LoginPageState extends State<LoginPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Sign in with Google to see your groups and share your proof of life.',
+                  'Log in or sign up to see your groups and share your proof of life.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,
@@ -263,6 +640,33 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    onPressed: _isSigningIn
+                        ? null
+                        : () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => EmailAuthPage(auth: widget.auth),
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.alternate_email),
+                    label: const Text(
+                      'Continue with Email',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF1D123D),
+                      side: const BorderSide(color: Color(0xFFE6DAFF)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(26),
+                      ),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 Text(
                   'By continuing you agree to our terms and privacy policy.',
@@ -281,21 +685,391 @@ class _LoginPageState extends State<LoginPage> {
   }
 }
 
+class EmailAuthPage extends StatefulWidget {
+  final AppAuth auth;
+  const EmailAuthPage({super.key, required this.auth});
+
+  @override
+  State<EmailAuthPage> createState() => _EmailAuthPageState();
+}
+
+class _EmailAuthPageState extends State<EmailAuthPage> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
+  bool _isLogin = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final email = _email.text.trim();
+    final password = _password.text;
+    final confirm = _confirm.text;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      if (_isLogin) {
+        await widget.auth.signInWithEmail(email: email, password: password);
+        if (mounted) Navigator.of(context).pop();
+      } else {
+        if (password != confirm) {
+          setState(() => _error = 'Passwords do not match.');
+          return;
+        }
+        await widget.auth.signUpWithEmail(email: email, password: password);
+        if (mounted) Navigator.of(context).pop();
+      }
+    } on FirebaseAuthException catch (e) {
+      final code = e.code.toLowerCase();
+      if (_isLogin && (code == 'user-not-found' || code == 'wrong-password' || code == 'invalid-credential')) {
+        setState(() {
+          _error = code == 'user-not-found'
+              ? 'No account found for that email.'
+              : 'Incorrect email or password. If this email was originally used with Google, this account may not have a password. Try "Continue with Google" instead.';
+        });
+
+        if (code == 'user-not-found' && mounted) {
+          await showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('No account found'),
+              content: const Text(
+                'Would you like to sign up with this email instead, or log in with Google?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    setState(() => _isLogin = false);
+                  },
+                  child: const Text('Sign up'),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await widget.auth.signInWithGoogle();
+                    if (mounted) Navigator.of(context).pop();
+                  },
+                  child: const Text('Use Google'),
+                ),
+              ],
+            ),
+          );
+        }
+      } else if (!_isLogin && code == 'email-already-in-use') {
+        setState(() {
+          _error = 'An account already exists for that email.';
+          _isLogin = true;
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Account exists — please log in instead.')),
+          );
+        }
+      } else {
+        setState(() => _error = e.message ?? e.code);
+      }
+    } catch (e) {
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F2FF),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFFF6F2FF),
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: Text(_isLogin ? 'Log in' : 'Sign up'),
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: true, label: Text('Log in')),
+                  ButtonSegment(value: false, label: Text('Sign up')),
+                ],
+                selected: {_isLogin},
+                onSelectionChanged: _busy
+                    ? null
+                    : (s) => setState(() {
+                          _isLogin = s.first;
+                          _error = null;
+                        }),
+              ),
+              const SizedBox(height: 18),
+              TextField(
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+                decoration: InputDecoration(
+                  labelText: 'Email',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _password,
+                obscureText: true,
+                autofillHints: const [AutofillHints.password],
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+              ),
+              if (!_isLogin) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _confirm,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: 'Confirm password',
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+                ),
+              const Spacer(),
+              SizedBox(
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: _busy ? null : _submit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF8C6CFF),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+                    elevation: 0,
+                  ),
+                  child: Text(_busy ? 'Please wait…' : (_isLogin ? 'Log in' : 'Create account')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class OnboardingPage extends StatefulWidget {
+  final AppAuth auth;
+  final AppSession session;
+  const OnboardingPage({super.key, required this.auth, required this.session});
+
+  @override
+  State<OnboardingPage> createState() => _OnboardingPageState();
+}
+
+class _OnboardingPageState extends State<OnboardingPage> {
+  final _first = TextEditingController();
+  final _last = TextEditingController();
+  final ImagePicker _picker = ImagePicker();
+
+  XFile? _picked;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _first.dispose();
+    _last.dispose();
+    super.dispose();
+  }
+
+  Future<String> _uploadProfilePicture(XFile file) async {
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final path = 'profilePictures/${widget.session.userId}/$timestamp.jpg';
+    final ref = FirebaseStorage.instance.ref().child(path);
+
+    if (kIsWeb) {
+      final Uint8List bytes = await file.readAsBytes();
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
+    } else {
+      await ref.putFile(File(file.path));
+    }
+
+    return await ref.getDownloadURL();
+  }
+
+  Future<void> _pickPicture() async {
+    final picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+    if (picked == null) return;
+    setState(() => _picked = picked);
+  }
+
+  Future<void> _finish() async {
+    final firstName = _first.text.trim();
+    final lastName = _last.text.trim();
+
+    if (firstName.isEmpty || lastName.isEmpty) {
+      setState(() => _error = 'Please enter your first and last name.');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      String? photoUrl;
+      if (_picked != null) {
+        photoUrl = await _uploadProfilePicture(_picked!);
+      }
+
+      await FirebaseFirestore.instance.collection('users').doc(widget.session.userId).set({
+        'firstName': firstName,
+        'lastName': lastName,
+        if (photoUrl != null) 'profilePicture': photoUrl,
+        'onboardingComplete': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      setState(() => _error = 'Could not save: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F2FF),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 12),
+              const Text(
+                'Let’s set up your profile',
+                style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'This is how your friends will see you in groups.',
+                style: TextStyle(fontSize: 14, color: Colors.grey.shade800),
+              ),
+              const SizedBox(height: 18),
+              Center(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(60),
+                  onTap: _saving ? null : _pickPicture,
+                  child: Container(
+                    width: 96,
+                    height: 96,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white,
+                      border: Border.all(color: const Color(0xFFE6DAFF)),
+                    ),
+                    child: const Icon(Icons.add_a_photo_outlined, color: Color(0xFF8C6CFF)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              TextField(
+                controller: _first,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  labelText: 'First name',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _last,
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  labelText: 'Last name',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+                ),
+              const Spacer(),
+              SizedBox(
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: _saving ? null : _finish,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF8C6CFF),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+                    elevation: 0,
+                  ),
+                  child: Text(_saving ? 'Saving…' : 'Finish'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: _saving ? null : () => widget.auth.signOut(),
+                child: const Text('Sign out'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class HomePage extends StatelessWidget {
-  final GoogleSignIn googleSignIn;
-  final GoogleSignInAccount account;
+  final AppSession session;
+  final AppAuth auth;
 
   const HomePage({
     super.key,
-    required this.googleSignIn,
-    required this.account,
+    required this.session,
+    required this.auth,
   });
 
   Future<void> _signOut(BuildContext context) async {
-    await googleSignIn.signOut();
+    await auth.signOut();
     if (!context.mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const LoginPage()),
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const AuthGate()),
+      (route) => false,
     );
   }
 
@@ -303,8 +1077,8 @@ class HomePage extends StatelessWidget {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: GroupsPage(
-          googleSignIn: googleSignIn,
-          account: account,
+          session: session,
+          auth: auth,
         ),
         slideFromRight: true,
       ),
@@ -315,8 +1089,8 @@ class HomePage extends StatelessWidget {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: ProfilePage(
-          googleSignIn: googleSignIn,
-          account: account,
+          session: session,
+          auth: auth,
         ),
         slideFromRight: true,
       ),
@@ -326,7 +1100,7 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(account.id);
+        FirebaseFirestore.instance.collection('users').doc(session.userId);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDoc.snapshots(),
@@ -358,15 +1132,17 @@ class HomePage extends StatelessWidget {
 
         final displayName = fullNameFromDb.isNotEmpty
             ? fullNameFromDb
-            : (account.displayName ?? '');
+            : (session.googleAccount?.displayName ??
+                session.firebaseUser?.displayName ??
+                '');
 
         final greetingFirstName = displayName.trim().isEmpty
             ? 'there'
             : displayName.trim().split(' ').first;
 
-        final email = (data?['email'] as String?) ?? account.email;
+        final email = (data?['email'] as String?) ?? session.email;
         final photoUrl =
-            (data?['profilePicture'] as String?) ?? account.photoUrl;
+            (data?['profilePicture'] as String?) ?? session.photoUrl;
 
         return Scaffold(
           backgroundColor: const Color(0xFFF6F2FF),
@@ -597,13 +1373,13 @@ class HomePage extends StatelessWidget {
 }
 
 class GroupsPage extends StatefulWidget {
-  final GoogleSignIn googleSignIn;
-  final GoogleSignInAccount account;
+  final AppSession session;
+  final AppAuth auth;
 
   const GroupsPage({
     super.key,
-    required this.googleSignIn,
-    required this.account,
+    required this.session,
+    required this.auth,
   });
 
   @override
@@ -650,7 +1426,7 @@ class GroupsPage extends StatefulWidget {
                 final groupRef =
                     await FirebaseFirestore.instance.collection('groups').add({
                   'name': name,
-                  'createdBy': account.id,
+                  'createdBy': session.userId,
                   'createdAt': FieldValue.serverTimestamp(),
                   'inviteCode': inviteCode,
                   'bannedUserIds': <String>[],
@@ -658,7 +1434,7 @@ class GroupsPage extends StatefulWidget {
 
                 await FirebaseFirestore.instance
                     .collection('users')
-                    .doc(account.id)
+                    .doc(session.userId)
                     .set({
                   'groups': FieldValue.arrayUnion([groupRef.id]),
                 }, SetOptions(merge: true));
@@ -793,7 +1569,7 @@ class GroupsPage extends StatefulWidget {
                     ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
                     : <String>{};
 
-                if (bannedUserIds.contains(account.id)) {
+                if (bannedUserIds.contains(session.userId)) {
                   if (context.mounted) {
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -809,7 +1585,7 @@ class GroupsPage extends StatefulWidget {
 
                 await FirebaseFirestore.instance
                     .collection('users')
-                    .doc(account.id)
+                    .doc(session.userId)
                     .set({
                   'groups': FieldValue.arrayUnion([groupDoc.id]),
                 }, SetOptions(merge: true));
@@ -840,8 +1616,8 @@ class GroupsPage extends StatefulWidget {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => GroupDetailPage(
-          googleSignIn: googleSignIn,
-          account: account,
+          session: session,
+          auth: auth,
           groupId: groupId,
         ),
       ),
@@ -852,8 +1628,8 @@ class GroupsPage extends StatefulWidget {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: HomePage(
-          googleSignIn: googleSignIn,
-          account: account,
+          session: session,
+          auth: auth,
         ),
         slideFromRight: false,
       ),
@@ -864,8 +1640,8 @@ class GroupsPage extends StatefulWidget {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: ProfilePage(
-          googleSignIn: googleSignIn,
-          account: account,
+          session: session,
+          auth: auth,
         ),
         slideFromRight: true,
       ),
@@ -882,7 +1658,7 @@ class _GroupsPageState extends State<GroupsPage> {
   @override
   Widget build(BuildContext context) {
     final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(widget.account.id);
+        FirebaseFirestore.instance.collection('users').doc(widget.session.userId);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDoc.snapshots(),
@@ -926,7 +1702,7 @@ class _GroupsPageState extends State<GroupsPage> {
                 bool wasBanned = false;
                 final wasSelfLeave = _lastSelfLeaveAt != null &&
                     _lastSelfLeftGroupId == removedGroupId &&
-                    _lastSelfLeaveUserId == widget.account.id &&
+                    _lastSelfLeaveUserId == widget.session.userId &&
                     DateTime.now().difference(_lastSelfLeaveAt!) <
                         const Duration(seconds: 4);
 
@@ -957,7 +1733,7 @@ class _GroupsPageState extends State<GroupsPage> {
                   final bannedUserIds = bannedUserIdsRaw is Iterable
                       ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
                       : <String>{};
-                  wasBanned = bannedUserIds.contains(widget.account.id);
+                  wasBanned = bannedUserIds.contains(widget.session.userId);
                 } catch (_) {}
 
                 if (!mounted) return;
@@ -1282,14 +2058,14 @@ class _GroupsPageState extends State<GroupsPage> {
 
 //individual groups' page class
 class GroupDetailPage extends StatefulWidget {
-  final GoogleSignIn googleSignIn;
-  final GoogleSignInAccount account;
+  final AppSession session;
+  final AppAuth auth;
   final String groupId;
 
   const GroupDetailPage({
     super.key,
-    required this.googleSignIn,
-    required this.account,
+    required this.session,
+    required this.auth,
     required this.groupId,
   });
 
@@ -1333,7 +2109,7 @@ class GroupDetailPage extends StatefulWidget {
       final groupData = groupSnap.data();
       final createdBy = (groupData?['createdBy'] as String?) ?? '';
 
-      if (createdBy.trim().isNotEmpty && createdBy == account.id) {
+      if (createdBy.trim().isNotEmpty && createdBy == session.userId) {
         if (context.mounted) {
           await showDialog<void>(
             context: context,
@@ -1381,13 +2157,13 @@ class GroupDetailPage extends StatefulWidget {
       // Mark intentional self-leave before any realtime updates arrive.
       _lastSelfLeaveAt = DateTime.now();
       _lastSelfLeftGroupId = groupId;
-      _lastSelfLeaveUserId = account.id;
+      _lastSelfLeaveUserId = session.userId;
       // Also suppress immediate cross-page access-loss popup.
       _lastGroupAccessLossPopupAt = DateTime.now();
 
       await FirebaseFirestore.instance
           .collection('users')
-          .doc(account.id)
+          .doc(session.userId)
           .set({
         'groups': FieldValue.arrayRemove([groupId]),
       }, SetOptions(merge: true));
@@ -1467,7 +2243,7 @@ class GroupDetailPage extends StatefulWidget {
             : 'Unnamed Group';
         final inviteCode = (groupData['inviteCode'] as String?) ?? 'No code';
         final createdBy = (groupData['createdBy'] as String?) ?? '';
-        final isLeader = createdBy.trim().isNotEmpty && createdBy == account.id;
+        final isLeader = createdBy.trim().isNotEmpty && createdBy == session.userId;
         final bannedUserIdsRaw = groupData['bannedUserIds'];
         final bannedUserIds = bannedUserIdsRaw is Iterable
             ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
@@ -1494,7 +2270,7 @@ class GroupDetailPage extends StatefulWidget {
                   builder: (_) => CreatePostPage(
                     groupId: groupId,
                     groupName: groupName,
-                    account: account,
+                    session: session,
                   ),
                 ),
               );
@@ -1778,7 +2554,7 @@ class GroupDetailPage extends StatefulWidget {
                                     ),
                                   ),
                                   if (isLeader &&
-                                      memberId != account.id &&
+                                      memberId != session.userId &&
                                       memberId != createdBy)
                                     PopupMenuButton<String>(
                                       tooltip: 'Member actions',
@@ -2158,7 +2934,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
         .doc(widget.groupId);
     final userDoc = FirebaseFirestore.instance
         .collection('users')
-        .doc(widget.account.id);
+        .doc(widget.session.userId);
 
     _groupSub = groupDoc.snapshots().listen((snap) async {
       if (_handledAccessLoss || !mounted) return;
@@ -2168,7 +2944,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
           ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
           : <String>{};
 
-      if (bannedUserIds.contains(widget.account.id)) {
+      if (bannedUserIds.contains(widget.session.userId)) {
         _handledAccessLoss = true;
         await _showAccessLostDialog(
           title: 'You were banned',
@@ -2184,7 +2960,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
       if (!groups.contains(widget.groupId)) {
         final wasSelfLeave = _lastSelfLeaveAt != null &&
             _lastSelfLeftGroupId == widget.groupId &&
-            _lastSelfLeaveUserId == widget.account.id &&
+            _lastSelfLeaveUserId == widget.session.userId &&
             DateTime.now().difference(_lastSelfLeaveAt!) <
                 const Duration(seconds: 4);
         if (wasSelfLeave) {
@@ -2576,13 +3352,13 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
 class CreatePostPage extends StatefulWidget {
   final String groupId;
   final String groupName;
-  final GoogleSignInAccount account;
+  final AppSession session;
 
   const CreatePostPage({
     super.key,
     required this.groupId,
     required this.groupName,
-    required this.account,
+    required this.session,
   });
 
   @override
@@ -2652,7 +3428,7 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
   Future<String> _uploadImage(File file) async {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final fileName = '${widget.account.id}_$timestamp.jpg';
+    final fileName = '${widget.session.userId}_$timestamp.jpg';
 
     final ref = FirebaseStorage.instance
         .ref()
@@ -2695,13 +3471,20 @@ class _CreatePostPageState extends State<CreatePostPage> {
       await FirebaseFirestore.instance.collection('posts').add({
         'groupId': widget.groupId,
         'groupName': widget.groupName,
-        'userId': widget.account.id,
+        'userId': widget.session.userId,
         'userName':
-            widget.account.displayName?.trim().isNotEmpty == true
-                ? widget.account.displayName!.trim()
-                : widget.account.email,
-        'userEmail': widget.account.email,
-        'userPhotoUrl': widget.account.photoUrl ?? '',
+            (widget.session.googleAccount?.displayName ??
+                        widget.session.firebaseUser?.displayName ??
+                        '')
+                    .trim()
+                    .isNotEmpty
+                ? (widget.session.googleAccount?.displayName ??
+                        widget.session.firebaseUser?.displayName ??
+                        '')
+                    .trim()
+                : widget.session.email,
+        'userEmail': widget.session.email,
+        'userPhotoUrl': widget.session.photoUrl ?? '',
         'caption': caption,
         'imageUrl': imageUrl,
         'prompt': promptText,
@@ -2947,13 +3730,13 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
 
 class ProfilePage extends StatefulWidget {
-  final GoogleSignIn googleSignIn;
-  final GoogleSignInAccount account;
+  final AppSession session;
+  final AppAuth auth;
 
   const ProfilePage({
     super.key,
-    required this.googleSignIn,
-    required this.account,
+    required this.session,
+    required this.auth,
   });
 
   @override
@@ -2967,8 +3750,8 @@ class _ProfilePageState extends State<ProfilePage> {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: HomePage(
-          googleSignIn: widget.googleSignIn,
-          account: widget.account,
+          session: widget.session,
+          auth: widget.auth,
         ),
         slideFromRight: false,
       ),
@@ -2979,8 +3762,8 @@ class _ProfilePageState extends State<ProfilePage> {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: GroupsPage(
-          googleSignIn: widget.googleSignIn,
-          account: widget.account,
+          session: widget.session,
+          auth: widget.auth,
         ),
         slideFromRight: false,
       ),
@@ -2989,7 +3772,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _updateProfileFields(Map<String, dynamic> fields) async {
     final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(widget.account.id);
+        FirebaseFirestore.instance.collection('users').doc(widget.session.userId);
 
     try {
       await userDoc.set({
@@ -3052,14 +3835,14 @@ class _ProfilePageState extends State<ProfilePage> {
       try {
         await FirebaseFirestore.instance
             .collection('users')
-            .doc(widget.account.id)
+            .doc(widget.session.userId)
             .delete();
 
-        await widget.googleSignIn.signOut();
+        await widget.auth.signOut();
 
         if (!mounted) return;
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LoginPage()),
+          MaterialPageRoute(builder: (_) => const AuthGate()),
           (route) => false,
         );
       } catch (e) {
@@ -3158,7 +3941,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     final userDocRef =
-        FirebaseFirestore.instance.collection('users').doc(widget.account.id);
+        FirebaseFirestore.instance.collection('users').doc(widget.session.userId);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDocRef.snapshots(),
@@ -3191,15 +3974,17 @@ class _ProfilePageState extends State<ProfilePage> {
 
         final fullName = combinedName.isNotEmpty
             ? combinedName
-            : (widget.account.displayName ?? '');
+            : (widget.session.googleAccount?.displayName ??
+                widget.session.firebaseUser?.displayName ??
+                '');
 
-        final email = (data?['email'] as String?) ?? widget.account.email;
+        final email = (data?['email'] as String?) ?? widget.session.email;
         final groupsCount =
             (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
         const postsCount = 0;
 
         final photoUrl =
-            (data?['profilePicture'] as String?) ?? widget.account.photoUrl;
+            (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
 
         final initial = (fullName.isNotEmpty
                 ? fullName[0]
@@ -3592,11 +4377,11 @@ class _ProfilePageState extends State<ProfilePage> {
                       height: 50,
                       child: OutlinedButton.icon(
                         onPressed: () async {
-                          await widget.googleSignIn.signOut();
+                          await widget.auth.signOut();
                           if (!mounted) return;
                           Navigator.of(context).pushAndRemoveUntil(
                             MaterialPageRoute(
-                              builder: (_) => const LoginPage(),
+                              builder: (_) => const AuthGate(),
                             ),
                             (route) => false,
                           );
