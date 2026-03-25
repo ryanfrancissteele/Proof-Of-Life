@@ -2961,12 +2961,7 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  bool _isSaving = false;
   bool _isDeleting = false;
-
-  String? _firstNameDraft;
-  String? _lastNameDraft;
-  String? _photoUrlDraft;
 
   void _goToHome(BuildContext context) {
     Navigator.of(context).pushReplacement(
@@ -2992,59 +2987,32 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Future<void> _saveProfile({
-    required String firstName,
-    required String lastName,
-    required String? photoUrl,
-  }) async {
-    setState(() {
-      _isSaving = true;
-    });
+  Future<void> _updateProfileFields(Map<String, dynamic> fields) async {
+    final userDoc =
+        FirebaseFirestore.instance.collection('users').doc(widget.account.id);
 
     try {
-      final userDoc =
-          FirebaseFirestore.instance.collection('users').doc(widget.account.id);
+      await userDoc.set({
+        ...fields,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
-      try {
-        await userDoc.set(
-          {
-            'firstName': firstName,
-            'lastName': lastName,
-            'profilePicture': photoUrl ?? '',
-            'updatedAt': FieldValue.serverTimestamp(),
-          },
-          SetOptions(merge: true),
-        );
-
-        setState(() {
-          _firstNameDraft = null;
-          _lastNameDraft = null;
-          _photoUrlDraft = null;
-        });
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Profile updated'),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Failed to save changes. Please try again.'),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      }
-    } finally {
       if (mounted) {
-        setState(() {
-          _isSaving = false;
-        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Profile updated'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to save changes. Please try again.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
     }
   }
@@ -3141,9 +3109,7 @@ class _ProfilePageState extends State<ProfilePage> {
       );
 
       if (result != null) {
-        setState(() {
-          _photoUrlDraft = result;
-        });
+        await _updateProfileFields({'profilePicture': result});
       }
     } finally {
       controller.dispose();
@@ -3180,12 +3146,8 @@ class _ProfilePageState extends State<ProfilePage> {
       );
 
       if (result != null) {
-        setState(() {
-          if (isFirstName) {
-            _firstNameDraft = result;
-          } else {
-            _lastNameDraft = result;
-          }
+        await _updateProfileFields({
+          isFirstName ? 'firstName' : 'lastName': result,
         });
       }
     } finally {
@@ -3219,10 +3181,8 @@ class _ProfilePageState extends State<ProfilePage> {
 
         final data = snapshot.data?.data();
 
-        final firstName =
-            _firstNameDraft ?? (data?['firstName'] as String?) ?? '';
-        final lastName =
-            _lastNameDraft ?? (data?['lastName'] as String?) ?? '';
+        final firstName = (data?['firstName'] as String?) ?? '';
+        final lastName = (data?['lastName'] as String?) ?? '';
 
         final combinedName = [firstName, lastName]
             .where((part) => part.trim().isNotEmpty)
@@ -3238,9 +3198,8 @@ class _ProfilePageState extends State<ProfilePage> {
             (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
         const postsCount = 0;
 
-        final photoUrl = _photoUrlDraft ??
-            (data?['profilePicture'] as String?) ??
-            widget.account.photoUrl;
+        final photoUrl =
+            (data?['profilePicture'] as String?) ?? widget.account.photoUrl;
 
         final initial = (fullName.isNotEmpty
                 ? fullName[0]
@@ -3444,136 +3403,158 @@ class _ProfilePageState extends State<ProfilePage> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          Text(
-                            'First name',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.grey.shade600,
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0xFFE8DFFF),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  firstName.isNotEmpty
-                                      ? firstName
-                                      : 'Add first name',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w500,
-                                    color: firstName.isNotEmpty
-                                        ? const Color(0xFF1D123D)
-                                        : Colors.grey.shade500,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'First name',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.grey.shade600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        firstName.isNotEmpty
+                                            ? firstName
+                                            : 'Add first name',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: firstName.isNotEmpty
+                                              ? const Color(0xFF1D123D)
+                                              : Colors.grey.shade500,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.edit_outlined,
-                                  size: 20,
-                                  color: Color(0xFF8C6CFF),
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 20,
+                                    color: Color(0xFF8C6CFF),
+                                  ),
+                                  onPressed: () => _editName(
+                                    isFirstName: true,
+                                    currentValue: firstName,
+                                  ),
                                 ),
-                                onPressed: () => _editName(
-                                  isFirstName: true,
-                                  currentValue: firstName,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 12),
-                          Text(
-                            'Last name',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.grey.shade600,
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0xFFE8DFFF),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  lastName.isNotEmpty
-                                      ? lastName
-                                      : 'Add last name',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w500,
-                                    color: lastName.isNotEmpty
-                                        ? const Color(0xFF1D123D)
-                                        : Colors.grey.shade500,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Last name',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.grey.shade600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        lastName.isNotEmpty
+                                            ? lastName
+                                            : 'Add last name',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: lastName.isNotEmpty
+                                              ? const Color(0xFF1D123D)
+                                              : Colors.grey.shade500,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 20,
+                                    color: Color(0xFF8C6CFF),
+                                  ),
+                                  onPressed: () => _editName(
+                                    isFirstName: false,
+                                    currentValue: lastName,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8F5FF),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0xFFE8DFFF),
                               ),
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.edit_outlined,
-                                  size: 20,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.mail_outline,
+                                  size: 18,
                                   color: Color(0xFF8C6CFF),
                                 ),
-                                onPressed: () => _editName(
-                                  isFirstName: false,
-                                  currentValue: lastName,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Email',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.mail_outline,
-                                size: 18,
-                                color: Color(0xFF8C6CFF),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  email,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w500,
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Email',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.grey.shade600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        email,
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 46,
-                            child: ElevatedButton(
-                              onPressed: _isSaving
-                                  ? null
-                                  : () => _saveProfile(
-                                        firstName: firstName,
-                                        lastName: lastName,
-                                        photoUrl: photoUrl,
-                                      ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF8C6CFF),
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(24),
-                                ),
-                                elevation: 0,
-                              ),
-                              child: Text(
-                                _isSaving ? 'Saving...' : 'Save Changes',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                              ],
                             ),
                           ),
                         ],
