@@ -11,6 +11,9 @@ dependencies:
   flutter:
     sdk: flutter
 
+  firebase_storage:
+  image_picker:
+
   cupertino_icons: ^1.0.8
   google_sign_in: ^6.2.1
   firebase_core: ^3.6.0

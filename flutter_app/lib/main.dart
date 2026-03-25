@@ -5,6 +5,9 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
+import 'dart:io';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:image_picker/image_picker.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1290,6 +1293,23 @@ class GroupDetailPage extends StatelessWidget {
               ),
             ),
           ),
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => CreatePostPage(
+                    groupId: groupId,
+                    groupName: groupName,
+                    account: account,
+                  ),
+                ),
+              );
+            },
+            backgroundColor: const Color(0xFF8C6CFF),
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.add_a_photo_outlined),
+            label: const Text('Post Today'),
+          ),
           body: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             child: Column(
@@ -1977,6 +1997,380 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
     );
   }
 }
+
+
+class CreatePostPage extends StatefulWidget {
+  final String groupId;
+  final String groupName;
+  final GoogleSignInAccount account;
+
+  const CreatePostPage({
+    super.key,
+    required this.groupId,
+    required this.groupName,
+    required this.account,
+  });
+
+  @override
+  State<CreatePostPage> createState() => _CreatePostPageState();
+}
+
+class _CreatePostPageState extends State<CreatePostPage> {
+  final TextEditingController _captionController = TextEditingController();
+  final ImagePicker _imagePicker = ImagePicker();
+
+  File? _selectedImage;
+  bool _isPosting = false;
+
+  @override
+  void dispose() {
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  String _promptDateKey(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
+  }
+
+  String _dailyPromptFor(DateTime date) {
+    const prompts = [
+      'Show us something that made you smile today.',
+      'What does your day look like right now?',
+      'Capture your current vibe in one photo.',
+      'What is one small win from today?',
+      'Take a photo of where you are right now.',
+      'Show us what you are doing at this moment.',
+      'What is something beautiful you noticed today?',
+      'Share a snapshot of your routine.',
+      'What are you working on today?',
+      'Post a photo that proves you are out living life.',
+      'What is one thing you are grateful for today?',
+      'Show your favorite part of today so far.',
+      'What is your current mood in photo form?',
+      'Share a quiet moment from your day.',
+      'What are you seeing right now?',
+      'Take a photo of something meaningful today.',
+      'Show us your current surroundings.',
+      'What has your attention today?',
+      'Post a moment that feels very “today.”',
+      'What is one thing keeping you grounded today?',
+    ];
+
+    final startOfYear = DateTime(date.year, 1, 1);
+    final dayOfYear = date.difference(startOfYear).inDays;
+    return prompts[dayOfYear % prompts.length];
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    final picked = await _imagePicker.pickImage(
+      source: source,
+      imageQuality: 85,
+    );
+
+    if (picked == null) return;
+
+    setState(() {
+      _selectedImage = File(picked.path);
+    });
+  }
+
+  Future<String> _uploadImage(File file) async {
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final fileName = '${widget.account.id}_$timestamp.jpg';
+
+    final ref = FirebaseStorage.instance
+        .ref()
+        .child('posts')
+        .child(widget.groupId)
+        .child(fileName);
+
+    await ref.putFile(file);
+    return await ref.getDownloadURL();
+  }
+
+  Future<void> _submitPost() async {
+    final caption = _captionController.text.trim();
+
+    if (_selectedImage == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please choose a photo first.')),
+      );
+      return;
+    }
+
+    if (caption.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please add a caption.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _isPosting = true;
+    });
+
+    try {
+      final now = DateTime.now();
+      final promptText = _dailyPromptFor(now);
+      final promptDate = _promptDateKey(now);
+
+      final imageUrl = await _uploadImage(_selectedImage!);
+
+      await FirebaseFirestore.instance.collection('posts').add({
+        'groupId': widget.groupId,
+        'groupName': widget.groupName,
+        'userId': widget.account.id,
+        'userName':
+            widget.account.displayName?.trim().isNotEmpty == true
+                ? widget.account.displayName!.trim()
+                : widget.account.email,
+        'userEmail': widget.account.email,
+        'userPhotoUrl': widget.account.photoUrl ?? '',
+        'caption': caption,
+        'imageUrl': imageUrl,
+        'prompt': promptText,
+        'promptDate': promptDate,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Post created successfully.')),
+      );
+
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isPosting = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to post: $e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final todayPrompt = _dailyPromptFor(now);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F2FF),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFFF6F2FF),
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: const Text(
+          'Create Post',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF1D123D),
+          ),
+        ),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: const LinearGradient(
+                  colors: [
+                    Color(0xFFB57CFF),
+                    Color(0xFF8C6CFF),
+                    Color(0xFFF38EFF),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.groupName,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Today’s Prompt',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    todayPrompt,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            const Text(
+              'Photo',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1D123D),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            Container(
+              width: double.infinity,
+              height: 260,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: _selectedImage == null
+                  ? Center(
+                      child: Text(
+                        'No photo selected yet',
+                        style: TextStyle(color: Colors.grey.shade700),
+                      ),
+                    )
+                  : ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: Image.file(
+                        _selectedImage!,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+            ),
+
+            const SizedBox(height: 16),
+
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 50,
+                    child: OutlinedButton.icon(
+                      onPressed: _isPosting
+                          ? null
+                          : () => _pickImage(ImageSource.camera),
+                      icon: const Icon(Icons.photo_camera_outlined),
+                      label: const Text('Camera'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF8C6CFF),
+                        side: const BorderSide(
+                          color: Color(0xFF8C6CFF),
+                          width: 1.4,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 50,
+                    child: OutlinedButton.icon(
+                      onPressed: _isPosting
+                          ? null
+                          : () => _pickImage(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_outlined),
+                      label: const Text('Gallery'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF8C6CFF),
+                        side: const BorderSide(
+                          color: Color(0xFF8C6CFF),
+                          width: 1.4,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 24),
+
+            const Text(
+              'Caption',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1D123D),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            TextField(
+              controller: _captionController,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: 'Write a caption for today’s post...',
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding: const EdgeInsets.all(16),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(24),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 28),
+
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton(
+                onPressed: _isPosting ? null : _submitPost,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF8C6CFF),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(26),
+                  ),
+                  elevation: 0,
+                ),
+                child: Text(
+                  _isPosting ? 'Posting...' : 'Post to Group',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 
 class ProfilePage extends StatefulWidget {
   final GoogleSignIn googleSignIn;
