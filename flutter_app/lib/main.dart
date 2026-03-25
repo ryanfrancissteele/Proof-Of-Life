@@ -1351,12 +1351,42 @@ class GroupDetailPage extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(
-                        'Created by: $createdBy',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                        ),
+                      FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                        future: createdBy.trim().isEmpty
+                            ? null
+                            : FirebaseFirestore.instance
+                                .collection('users')
+                                .doc(createdBy)
+                                .get(),
+                        builder: (context, creatorSnapshot) {
+                          String creatorName = 'Unknown';
+
+                          final data = creatorSnapshot.data?.data();
+                          final firstName =
+                              (data?['firstName'] as String?)?.trim() ?? '';
+                          final lastName =
+                              (data?['lastName'] as String?)?.trim() ?? '';
+                          final combined =
+                              [firstName, lastName].where((s) => s.isNotEmpty).join(' ');
+
+                          if (combined.isNotEmpty) {
+                            creatorName = combined;
+                          }
+
+                          if (creatorSnapshot.connectionState ==
+                                  ConnectionState.waiting &&
+                              createdBy.trim().isNotEmpty) {
+                            creatorName = 'Loading...';
+                          }
+
+                          return Text(
+                            'Created by: $creatorName',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 16),
                       SizedBox(
