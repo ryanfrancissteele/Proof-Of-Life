@@ -12,6 +12,8 @@ import 'dart:io';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'claude_daily_prompt.dart';
+
 DateTime? _lastGroupAccessLossPopupAt;
 DateTime? _lastSelfLeaveAt;
 String? _lastSelfLeftGroupId;
@@ -3773,11 +3775,33 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
   File? _selectedImage;
   bool _isPosting = false;
+  String? _todayPrompt;
+  bool _promptLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTodayPrompt();
+  }
 
   @override
   void dispose() {
     _captionController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadTodayPrompt() async {
+    final now = DateTime.now();
+    final key = _promptDateKey(now);
+    setState(() {
+      _promptLoading = true;
+    });
+    final prompt = await fetchDailyClaudePrompt(key);
+    if (!mounted) return;
+    setState(() {
+      _todayPrompt = prompt;
+      _promptLoading = false;
+    });
   }
 
   String _promptDateKey(DateTime date) {
@@ -3786,33 +3810,10 @@ class _CreatePostPageState extends State<CreatePostPage> {
     return '${date.year}-$month-$day';
   }
 
-  String _dailyPromptFor(DateTime date) {
-    const prompts = [
-      'Show us something that made you smile today.',
-      'What does your day look like right now?',
-      'Capture your current vibe in one photo.',
-      'What is one small win from today?',
-      'Take a photo of where you are right now.',
-      'Show us what you are doing at this moment.',
-      'What is something beautiful you noticed today?',
-      'Share a snapshot of your routine.',
-      'What are you working on today?',
-      'Post a photo that proves you are out living life.',
-      'What is one thing you are grateful for today?',
-      'Show your favorite part of today so far.',
-      'What is your current mood in photo form?',
-      'Share a quiet moment from your day.',
-      'What are you seeing right now?',
-      'Take a photo of something meaningful today.',
-      'Show us your current surroundings.',
-      'What has your attention today?',
-      'Post a moment that feels very “today.”',
-      'What is one thing keeping you grounded today?',
-    ];
-
-    final startOfYear = DateTime(date.year, 1, 1);
-    final dayOfYear = date.difference(startOfYear).inDays;
-    return prompts[dayOfYear % prompts.length];
+  String _effectivePromptForPost() {
+    final now = DateTime.now();
+    final key = _promptDateKey(now);
+    return _todayPrompt ?? fallbackDailyPrompt(key);
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -3865,7 +3866,7 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
     try {
       final now = DateTime.now();
-      final promptText = _dailyPromptFor(now);
+      final promptText = _effectivePromptForPost();
       final promptDate = _promptDateKey(now);
 
       final imageUrl = await _uploadImage(_selectedImage!);
@@ -3916,8 +3917,8 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final todayPrompt = _dailyPromptFor(now);
+    final displayPrompt = _todayPrompt ??
+        fallbackDailyPrompt(_promptDateKey(DateTime.now()));
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -3974,14 +3975,23 @@ class _CreatePostPageState extends State<CreatePostPage> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    todayPrompt,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  _promptLoading && _todayPrompt == null
+                      ? const SizedBox(
+                          height: 24,
+                          width: 24,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          displayPrompt,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ],
               ),
             ),
