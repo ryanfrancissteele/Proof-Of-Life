@@ -12,7 +12,7 @@ import 'dart:io';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'claude_daily_prompt.dart';
+import 'gemini_daily_prompt.dart';
 
 DateTime? _lastGroupAccessLossPopupAt;
 DateTime? _lastSelfLeaveAt;
@@ -3796,7 +3796,7 @@ class _CreatePostPageState extends State<CreatePostPage> {
     setState(() {
       _promptLoading = true;
     });
-    final prompt = await fetchDailyClaudePrompt(key);
+    final prompt = await fetchDailyGeminiPrompt(key);
     if (!mounted) return;
     setState(() {
       _todayPrompt = prompt;
