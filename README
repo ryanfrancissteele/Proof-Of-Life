@@ -2,5 +2,5 @@ To run, run from flutter_app directory (cd into it). either use android studio (
  'flutter run -d chrome' and then open dev tools (inspect), Ctrl+shift+M and select mobile device to see the layout. to see all emulator options, just use 'flutter run'
 
 
- If you want to use AI generated prompts: flutter run -d chrome --dart-define=ANTHROPIC_API_KEY="sk-ant-api03-YOUR_FULL_KEY_HERE"
- and you need to set up a key here: https://platform.claude.com/settings/keys
+ If you want to use AI generated prompts: flutter run -d chrome --dart-define=GEMINI_API_KEY="your key here"
+ and you need to set up a key here: https://aistudio.google.com/api-keys 

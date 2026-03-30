@@ -55,16 +55,27 @@ bool _isLikelyQuotaExhausted(Object e) {
       s.contains('rate limit');
 }
 
-const String _userPromptTemplate = '''
+const String _userPrompt = '''
 You write exactly ONE short daily photo-journal prompt for a social app called Proof of Life.
-Calendar date (local): %DATE%
+
+Voice: sound like something a real person would say out loud to a friend — warm, casual, natural. Not marketing copy, not formal.
 
 Rules:
-- Output a single sentence ending with "?".
-- Ask about something concrete from THEIR day today — e.g. a good meal, music or a podcast, a walk, a small win, or a cozy moment.
-- Warm, friendly, specific. Max ~28 words.
-- No quotes, bullets, numbering, or preamble — only the question.
+- One sentence only, ending with "?".
+- Ask about something concrete from their day — food, music or a podcast, a walk, a person, a tiny win, a cozy moment.
+- Max ~28 words.
+- Never include any calendar date: no YYYY-MM-DD, no spelled-out dates like "March 30, 2026", no years. If you need time, say "today" or skip it.
+- No quotes, bullets, numbers as labels, or preamble — output only the question.
 ''';
+
+/// Strip leaked ISO dates / awkward doubles if the model slips.
+String _naturalizePromptLine(String line) {
+  var s = line.replaceAll(RegExp(r'\b\d{4}-\d{2}-\d{2}\b'), 'today');
+  s = s.replaceAll(RegExp(r'\byour\s+today\b', caseSensitive: false), 'your day');
+  s = s.replaceAll(RegExp(r'\btoday\b\s*,?\s*\btoday\b', caseSensitive: false), 'today');
+  s = s.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  return s;
+}
 
 /// One Gemini-backed prompt per calendar day (per app session), cached in memory.
 Future<String> fetchDailyGeminiPrompt(String dateKey) async {
@@ -87,8 +98,6 @@ Future<String> fetchDailyGeminiPrompt(String dateKey) async {
     return fallback;
   }
 
-  final userPrompt = _userPromptTemplate.replaceFirst('%DATE%', dateKey);
-
   for (final modelName in _modelsToTry()) {
     try {
       final model = GenerativeModel(
@@ -100,12 +109,13 @@ Future<String> fetchDailyGeminiPrompt(String dateKey) async {
         ),
       );
 
-      final response = await model.generateContent([Content.text(userPrompt)]);
+      final response = await model.generateContent([Content.text(_userPrompt)]);
       var line = response.text?.trim() ?? '';
       line = line.split(RegExp(r'[\r\n]+')).first.trim();
       if (line.startsWith('"') && line.endsWith('"') && line.length > 2) {
         line = line.substring(1, line.length - 1).trim();
       }
+      line = _naturalizePromptLine(line);
       if (line.isEmpty) {
         continue;
       }
