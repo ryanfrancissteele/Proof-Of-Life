@@ -12,12 +12,251 @@ import 'dart:io';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/timezone.dart' as tz;
+import 'package:timezone/data/latest_all.dart' as tz_data;
+
 import 'gemini_daily_prompt.dart';
+
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+}
 
 DateTime? _lastGroupAccessLossPopupAt;
 DateTime? _lastSelfLeaveAt;
 String? _lastSelfLeftGroupId;
 String? _lastSelfLeaveUserId;
+
+// ─── Notification Service ───────────────────────────────────────────────────
+
+class NotificationService {
+  NotificationService._();
+  static final NotificationService instance = NotificationService._();
+
+  final FirebaseMessaging _fcm = FirebaseMessaging.instance;
+  final FlutterLocalNotificationsPlugin _local =
+      FlutterLocalNotificationsPlugin();
+
+  static const _channelId = 'proof_of_life_channel';
+  static const _channelName = 'Proof of Life';
+  static const _dailyNotifId = 1001;
+
+  Future<void> init(String userId) async {
+    tz_data.initializeTimeZones();
+    await _initLocalPlugin();
+    await _requestPermissions();
+    await _initFCM(userId);
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
+  }
+
+  Future<void> _initLocalPlugin() async {
+    const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const ios = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
+    );
+    await _local.initialize(
+      const InitializationSettings(android: android, iOS: ios),
+    );
+
+    const channel = AndroidNotificationChannel(
+      _channelId,
+      _channelName,
+      description: 'Group activity and daily reminders',
+      importance: Importance.high,
+    );
+    await _local
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(channel);
+  }
+
+  Future<void> _requestPermissions() async {
+    await _fcm.requestPermission(alert: true, badge: true, sound: true);
+  }
+
+  Future<void> _initFCM(String userId) async {
+    final token = await _fcm.getToken();
+    if (token != null) {
+      await _saveTokenToFirestore(userId, token);
+    }
+    _fcm.onTokenRefresh
+        .listen((newToken) => _saveTokenToFirestore(userId, newToken));
+  }
+
+  Future<void> _saveTokenToFirestore(String userId, String token) async {
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(userId)
+        .set({'fcmToken': token}, SetOptions(merge: true));
+  }
+
+  void _handleForegroundMessage(RemoteMessage message) {
+    final notification = message.notification;
+    if (notification == null) return;
+    _local.show(
+      message.hashCode,
+      notification.title,
+      notification.body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channelId,
+          _channelName,
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(),
+      ),
+    );
+  }
+
+  Future<void> writeJoinNotifications({
+    required String joiningUserId,
+    required String joiningUserName,
+    required String groupId,
+    required String groupName,
+    required List<String> existingMemberIds,
+  }) async {
+    if (existingMemberIds.isEmpty) return;
+    final batch = FirebaseFirestore.instance.batch();
+    final col = FirebaseFirestore.instance.collection('notifications');
+    for (final memberId in existingMemberIds) {
+      if (memberId == joiningUserId) continue;
+      final doc = col.doc();
+      batch.set(doc, {
+        'toUserId': memberId,
+        'fromUserId': joiningUserId,
+        'fromName': joiningUserName,
+        'type': 'member_joined',
+        'groupId': groupId,
+        'groupName': groupName,
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
+  Future<void> writePostNotifications({
+    required String postingUserId,
+    required String postingUserName,
+    required String groupId,
+    required String groupName,
+    required String postId,
+    required String caption,
+    required List<String> memberIds,
+  }) async {
+    if (memberIds.isEmpty) return;
+    final batch = FirebaseFirestore.instance.batch();
+    final col = FirebaseFirestore.instance.collection('notifications');
+    final preview =
+        caption.length > 60 ? '${caption.substring(0, 60)}\u2026' : caption;
+    for (final memberId in memberIds) {
+      if (memberId == postingUserId) continue;
+      final doc = col.doc();
+      batch.set(doc, {
+        'toUserId': memberId,
+        'fromUserId': postingUserId,
+        'fromName': postingUserName,
+        'type': 'new_post',
+        'groupId': groupId,
+        'groupName': groupName,
+        'postId': postId,
+        'postCaption': preview,
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
+  Future<void> scheduleDailyReminder() async {
+    await _local.cancel(_dailyNotifId);
+
+    final now = tz.TZDateTime.now(tz.local);
+    var scheduled =
+        tz.TZDateTime(tz.local, now.year, now.month, now.day, 18, 0);
+    if (scheduled.isBefore(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+
+    await _local.zonedSchedule(
+      _dailyNotifId,
+      'Time to post your proof of life \u{1F4F8}',
+      "Your group is waiting \u2014 tap to share your moment for today.",
+      scheduled,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channelId,
+          _channelName,
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(),
+      ),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+  }
+
+  Future<void> cancelDailyReminder() async {
+    await _local.cancel(_dailyNotifId);
+  }
+
+  Future<void> writeLeadershipTransferNotification({
+    required String newLeaderUserId,
+    required String fromUserId,
+    required String fromName,
+    required String groupId,
+    required String groupName,
+  }) async {
+    await FirebaseFirestore.instance.collection('notifications').add({
+      'toUserId': newLeaderUserId,
+      'fromUserId': fromUserId,
+      'fromName': fromName,
+      'type': 'leadership_transfer',
+      'groupId': groupId,
+      'groupName': groupName,
+      'read': false,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> writeMemberLeftNotifications({
+    required String leavingUserId,
+    required String leavingUserName,
+    required String groupId,
+    required String groupName,
+    required List<String> remainingMemberIds,
+  }) async {
+    if (remainingMemberIds.isEmpty) return;
+    final batch = FirebaseFirestore.instance.batch();
+    final col = FirebaseFirestore.instance.collection('notifications');
+    for (final memberId in remainingMemberIds) {
+      if (memberId == leavingUserId) continue;
+      final doc = col.doc();
+      batch.set(doc, {
+        'toUserId': memberId,
+        'fromUserId': leavingUserId,
+        'fromName': leavingUserName,
+        'type': 'member_left',
+        'groupId': groupId,
+        'groupName': groupName,
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+}
+
+// ─── End Notification Service ────────────────────────────────────────────────
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -339,6 +578,7 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   late final AppAuth _auth;
+  bool _notifInitialized = false;
 
   @override
   void initState() {
@@ -355,7 +595,18 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   void _onAuthChanged() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      final session = _auth.session;
+      if (session != null && !_notifInitialized) {
+        _notifInitialized = true;
+        NotificationService.instance.init(session.userId);
+        NotificationService.instance.scheduleDailyReminder();
+      } else if (session == null) {
+        _notifInitialized = false;
+        NotificationService.instance.cancelDailyReminder();
+      }
+      setState(() {});
+    }
   }
 
   @override
@@ -1458,7 +1709,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   final AppSession session;
   final AppAuth auth;
 
@@ -1468,8 +1719,35 @@ class HomePage extends StatelessWidget {
     required this.auth,
   });
 
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  late StreamSubscription<QuerySnapshot> _unreadSub;
+  int _unreadCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _unreadSub = FirebaseFirestore.instance
+        .collection('notifications')
+        .where('toUserId', isEqualTo: widget.session.userId)
+        .where('read', isEqualTo: false)
+        .snapshots()
+        .listen((snap) {
+      if (mounted) setState(() => _unreadCount = snap.docs.length);
+    });
+  }
+
+  @override
+  void dispose() {
+    _unreadSub.cancel();
+    super.dispose();
+  }
+
   Future<void> _signOut(BuildContext context) async {
-    await auth.signOut();
+    await widget.auth.signOut();
     if (!context.mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const AuthGate()),
@@ -1481,8 +1759,8 @@ class HomePage extends StatelessWidget {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: GroupsPage(
-          session: session,
-          auth: auth,
+          session: widget.session,
+          auth: widget.auth,
         ),
         slideFromRight: true,
       ),
@@ -1493,18 +1771,134 @@ class HomePage extends StatelessWidget {
     Navigator.of(context).pushReplacement(
       SlidePageRoute(
         page: ProfilePage(
-          session: session,
-          auth: auth,
+          session: widget.session,
+          auth: widget.auth,
         ),
         slideFromRight: true,
       ),
     );
   }
 
+  Future<void> _clearAllNotifications(List<String> docIds) async {
+    if (docIds.isEmpty) return;
+    final batch = FirebaseFirestore.instance.batch();
+    for (final id in docIds) {
+      batch.delete(
+        FirebaseFirestore.instance.collection('notifications').doc(id),
+      );
+    }
+    await batch.commit();
+  }
+
+  Future<void> _startPost(
+      BuildContext context, List<String> groupIds) async {
+    if (groupIds.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Join a group first to share a post.')),
+      );
+      return;
+    }
+
+    if (groupIds.length == 1) {
+      final groupDoc = await FirebaseFirestore.instance
+          .collection('groups')
+          .doc(groupIds.first)
+          .get();
+      final groupName = (groupDoc.data()?['name'] as String?) ?? 'Group';
+      if (!context.mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CreatePostPage(
+            groupId: groupIds.first,
+            groupName: groupName,
+            session: widget.session,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Multiple groups — fetch names then show a picker
+    final groupDocs = await Future.wait(
+      groupIds.map((id) =>
+          FirebaseFirestore.instance.collection('groups').doc(id).get()),
+    );
+    if (!context.mounted) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Post to which group?',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ...groupDocs.map((doc) {
+                final name =
+                    (doc.data()?['name'] as String?) ?? 'Group';
+                return ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFE6DAFF),
+                    child: Icon(Icons.group_outlined,
+                        color: Color(0xFF8C6CFF)),
+                  ),
+                  title: Text(name),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CreatePostPage(
+                          groupId: doc.id,
+                          groupName: name,
+                          session: widget.session,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              }),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(session.userId);
+    final userDoc = FirebaseFirestore.instance
+        .collection('users')
+        .doc(widget.session.userId);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDoc.snapshots(),
@@ -1536,17 +1930,28 @@ class HomePage extends StatelessWidget {
 
         final displayName = fullNameFromDb.isNotEmpty
             ? fullNameFromDb
-            : (session.googleAccount?.displayName ??
-                session.firebaseUser?.displayName ??
+            : (widget.session.googleAccount?.displayName ??
+                widget.session.firebaseUser?.displayName ??
                 '');
 
         final greetingFirstName = displayName.trim().isEmpty
             ? 'there'
             : displayName.trim().split(' ').first;
 
-        final email = (data?['email'] as String?) ?? session.email;
+        final email =
+            (data?['email'] as String?) ?? widget.session.email;
         final photoUrl =
-            (data?['profilePicture'] as String?) ?? session.photoUrl;
+            (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
+        final userGroups = ((data?['groups'] as List?)
+                ?.map((e) => e.toString())
+                .toList()) ??
+            <String>[];
+
+        final notifQuery = FirebaseFirestore.instance
+            .collection('notifications')
+            .where('toUserId', isEqualTo: widget.session.userId)
+            .orderBy('createdAt', descending: true)
+            .limit(20);
 
         return Scaffold(
           backgroundColor: Colors.transparent,
@@ -1610,131 +2015,223 @@ class HomePage extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 24),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(24),
-                        gradient: const LinearGradient(
-                          colors: [
-                            Color(0xFFB57CFF),
-                            Color(0xFF8C6CFF),
-                            Color(0xFFF38EFF),
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+                    InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: () => _startPost(context, userGroups),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          gradient: const LinearGradient(
+                            colors: [
+                              Color(0xFFB57CFF),
+                              Color(0xFF8C6CFF),
+                              Color(0xFFF38EFF),
+                            ],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
                         ),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Container(
-                            width: 60,
-                            height: 60,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Icon(
-                              Icons.photo_camera_outlined,
-                              color: Colors.white,
-                              size: 30,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Share your proof of life',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  "One photo, one moment — let them know you're here",
-                                  style: TextStyle(
-                                    color: Colors.white.withOpacity(0.9),
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 40),
-                    Center(
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 120,
-                            height: 120,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFE6DAFF),
-                              borderRadius: BorderRadius.circular(36),
-                            ),
-                            child: const Icon(
-                              Icons.group_outlined,
-                              size: 56,
-                              color: Color(0xFF8C6CFF),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          const Text(
-                            'Get started',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Create a group or join one with an invite code to start sharing proof of life.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey.shade700,
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          SizedBox(
-                            width: 220,
-                            height: 52,
-                            child: ElevatedButton(
-                              onPressed: () => _goToGroups(context),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF8C6CFF),
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(26),
-                                ),
-                                elevation: 0,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 60,
+                              height: 60,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(20),
                               ),
-                              child: const Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
+                              child: const Icon(
+                                Icons.photo_camera_outlined,
+                                color: Colors.white,
+                                size: 30,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Icon(Icons.arrow_forward, size: 22),
-                                  SizedBox(width: 8),
-                                  Text(
-                                    'Get Started',
+                                  const Text(
+                                    'Share your proof of life',
                                     style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    "One photo, one moment — let them know you're here",
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.9),
+                                      fontSize: 14,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
+                    // ── Recent Activity ────────────────────────────────────
+                    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                      stream: notifQuery.snapshots(),
+                      builder: (context, notifSnap) {
+                        if (!notifSnap.hasData ||
+                            notifSnap.data!.docs.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        final docs = notifSnap.data!.docs;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 28),
+                            Row(
+                              mainAxisAlignment:
+                                  MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Recent Activity',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () => _clearAllNotifications(
+                                      docs.map((d) => d.id).toList()),
+                                  child: Text(
+                                    'Clear all',
+                                    style: TextStyle(
+                                      color: Colors.grey.shade600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            ...docs.map(
+                              (doc) => _NotificationTile(
+                                doc: doc,
+                                session: widget.session,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    // ── Get Started CTA or Recent Posts ───────────────────
+                    if (userGroups.isEmpty) ...[
+                      const SizedBox(height: 40),
+                      Center(
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 120,
+                              height: 120,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE6DAFF),
+                                borderRadius: BorderRadius.circular(36),
+                              ),
+                              child: const Icon(
+                                Icons.group_outlined,
+                                size: 56,
+                                color: Color(0xFF8C6CFF),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            const Text(
+                              'Get started',
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Create a group or join one with an invite code to start sharing proof of life.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            SizedBox(
+                              width: 220,
+                              height: 52,
+                              child: ElevatedButton(
+                                onPressed: () => _goToGroups(context),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF8C6CFF),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(26),
+                                  ),
+                                  elevation: 0,
+                                ),
+                                child: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.arrow_forward, size: 22),
+                                    SizedBox(width: 8),
+                                    Text(
+                                      'Get Started',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else ...[
+                      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        stream: FirebaseFirestore.instance
+                            .collection('posts')
+                            .where('groupId',
+                                whereIn: userGroups.take(30).toList())
+                            .orderBy('createdAt', descending: true)
+                            .limit(20)
+                            .snapshots(),
+                        builder: (context, postsSnap) {
+                          final posts = (postsSnap.data?.docs ?? [])
+                              .where((d) =>
+                                  d.data()['userId'] !=
+                                  widget.session.userId)
+                              .toList();
+                          if (posts.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(height: 28),
+                              const Text(
+                                'Recent Posts',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              ...posts.map(
+                                (doc) => _RecentPostCard(doc: doc),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1752,18 +2249,26 @@ class HomePage extends StatelessWidget {
             selectedItemColor: const Color(0xFF8C6CFF),
             unselectedItemColor: Colors.grey.shade500,
             showUnselectedLabels: true,
-            items: const [
+            items: [
               BottomNavigationBarItem(
-                icon: Icon(Icons.home_outlined),
-                activeIcon: Icon(Icons.home),
+                icon: Badge(
+                  isLabelVisible: _unreadCount > 0,
+                  label: Text('$_unreadCount'),
+                  child: const Icon(Icons.home_outlined),
+                ),
+                activeIcon: Badge(
+                  isLabelVisible: _unreadCount > 0,
+                  label: Text('$_unreadCount'),
+                  child: const Icon(Icons.home),
+                ),
                 label: 'Home',
               ),
-              BottomNavigationBarItem(
+              const BottomNavigationBarItem(
                 icon: Icon(Icons.group_outlined),
                 activeIcon: Icon(Icons.group),
                 label: 'Groups',
               ),
-              BottomNavigationBarItem(
+              const BottomNavigationBarItem(
                 icon: Icon(Icons.person_outline),
                 activeIcon: Icon(Icons.person),
                 label: 'Profile',
@@ -1775,6 +2280,264 @@ class HomePage extends StatelessWidget {
     );
   }
 }
+
+// ─── Name helper ─────────────────────────────────────────────────────────────
+
+/// Fetches the user's display name from Firestore (firstName + lastName),
+/// falling back to auth displayName, then email.
+Future<String> _resolveDisplayName(AppSession session) async {
+  try {
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(session.userId)
+        .get();
+    final data = doc.data();
+    final firstName = (data?['firstName'] as String?)?.trim() ?? '';
+    final lastName = (data?['lastName'] as String?)?.trim() ?? '';
+    final fullName =
+        [firstName, lastName].where((p) => p.isNotEmpty).join(' ').trim();
+    if (fullName.isNotEmpty) return fullName;
+  } catch (_) {}
+  final displayName = (session.googleAccount?.displayName ??
+          session.firebaseUser?.displayName ??
+          '')
+      .trim();
+  return displayName.isNotEmpty ? displayName : session.email;
+}
+
+// ─── Notification Tile ───────────────────────────────────────────────────────
+
+class _NotificationTile extends StatelessWidget {
+  final QueryDocumentSnapshot<Map<String, dynamic>> doc;
+  final AppSession session;
+
+  const _NotificationTile({required this.doc, required this.session});
+
+  String _relativeTime(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'just now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inDays < 1) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = doc.data();
+    final type = data['type'] as String? ?? '';
+    final fromName = data['fromName'] as String? ?? 'Someone';
+    final groupName = data['groupName'] as String? ?? 'a group';
+    final read = data['read'] as bool? ?? false;
+    final createdAt = data['createdAt'] as Timestamp?;
+
+    final String body;
+    final IconData icon;
+    if (type == 'member_joined') {
+      body = '$fromName joined $groupName';
+      icon = Icons.person_add_alt_1_outlined;
+    } else if (type == 'new_post') {
+      final caption = data['postCaption'] as String? ?? '';
+      body = caption.isNotEmpty
+          ? '$fromName posted in $groupName: \u201c$caption\u201d'
+          : '$fromName posted in $groupName';
+      icon = Icons.photo_outlined;
+    } else if (type == 'member_left') {
+      body = '$fromName left $groupName';
+      icon = Icons.person_remove_outlined;
+    } else if (type == 'leadership_transfer') {
+      body = 'You are now the leader of $groupName';
+      icon = Icons.stars_outlined;
+    } else {
+      body = 'New activity in $groupName';
+      icon = Icons.notifications_outlined;
+    }
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () {
+        FirebaseFirestore.instance
+            .collection('notifications')
+            .doc(doc.id)
+            .update({'read': true});
+        final gId = data['groupId'] as String? ?? '';
+        if (gId.isNotEmpty) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => GroupFeedPage(
+                groupId: gId,
+                groupName: groupName,
+                session: session,
+              ),
+            ),
+          );
+        }
+      },
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: read
+              ? Colors.white.withOpacity(0.6)
+              : const Color(0xFFECE4FF),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE6DAFF)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: const Color(0xFFB388FF).withOpacity(0.25),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: const Color(0xFF8C6CFF), size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(body,
+                      style: const TextStyle(fontSize: 14),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis),
+                  if (createdAt != null)
+                    Text(
+                      _relativeTime(createdAt.toDate()),
+                      style: TextStyle(
+                          fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                ],
+              ),
+            ),
+            if (!read)
+              Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF8C6CFF),
+                  shape: BoxShape.circle,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Recent Post Card ─────────────────────────────────────────────────────────
+
+class _RecentPostCard extends StatelessWidget {
+  final QueryDocumentSnapshot<Map<String, dynamic>> doc;
+
+  const _RecentPostCard({required this.doc});
+
+  String _relativeTime(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'just now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inDays < 1) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = doc.data();
+    final userName = data['userName'] as String? ?? 'Someone';
+    final groupName = data['groupName'] as String? ?? '';
+    final caption = data['caption'] as String? ?? '';
+    final imageUrl = data['imageUrl'] as String? ?? '';
+    final userPhotoUrl = data['userPhotoUrl'] as String? ?? '';
+    final createdAt = data['createdAt'] as Timestamp?;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE6DAFF)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: const Color(0xFFB388FF),
+                  backgroundImage: userPhotoUrl.isNotEmpty
+                      ? NetworkImage(userPhotoUrl)
+                      : null,
+                  child: userPhotoUrl.isEmpty
+                      ? const Icon(Icons.person,
+                          size: 18, color: Colors.white)
+                      : null,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        userName,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                      Text(
+                        groupName,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (createdAt != null)
+                  Text(
+                    _relativeTime(createdAt.toDate()),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.grey.shade500,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (imageUrl.isNotEmpty)
+            ClipRRect(
+              borderRadius:
+                  const BorderRadius.vertical(bottom: Radius.zero),
+              child: Image.network(
+                imageUrl,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+          if (caption.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+              child: Text(
+                caption,
+                style: const TextStyle(fontSize: 14),
+              ),
+            )
+          else
+            const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── End Notification Tile ───────────────────────────────────────────────────
 
 class GroupsPage extends StatefulWidget {
   final AppSession session;
@@ -1987,12 +2750,34 @@ class GroupsPage extends StatefulWidget {
                   return;
                 }
 
+                // Fetch current members before joining so we can notify them
+                final membersSnap = await FirebaseFirestore.instance
+                    .collection('users')
+                    .where('groups', arrayContains: groupDoc.id)
+                    .get();
+                final existingMemberIds =
+                    membersSnap.docs.map((d) => d.id).toList();
+
                 await FirebaseFirestore.instance
                     .collection('users')
                     .doc(session.userId)
                     .set({
                   'groups': FieldValue.arrayUnion([groupDoc.id]),
                 }, SetOptions(merge: true));
+
+                // Fan out in-app notifications to existing members
+                final joinerName = await _resolveDisplayName(session);
+                unawaited(
+                  NotificationService.instance.writeJoinNotifications(
+                    joiningUserId: session.userId,
+                    joiningUserName: joinerName,
+                    groupId: groupDoc.id,
+                    groupName:
+                        (groupDoc.data()['name'] as String?)?.trim() ??
+                            'a group',
+                    existingMemberIds: existingMemberIds,
+                  ),
+                );
 
                 if (context.mounted) {
                   Navigator.pop(context);
@@ -2424,35 +3209,53 @@ class _GroupsPageState extends State<GroupsPage> {
                     ],
                   ),
           ),
-          bottomNavigationBar: BottomNavigationBar(
-            currentIndex: 1,
-            onTap: (index) {
-              if (index == 0) {
-                widget._goToHome(context);
-              } else if (index == 2) {
-                widget._goToProfile(context);
-              }
+          bottomNavigationBar: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('notifications')
+                .where('toUserId', isEqualTo: widget.session.userId)
+                .where('read', isEqualTo: false)
+                .snapshots(),
+            builder: (context, unreadSnap) {
+              final unreadCount = unreadSnap.data?.docs.length ?? 0;
+              return BottomNavigationBar(
+                currentIndex: 1,
+                onTap: (index) {
+                  if (index == 0) {
+                    widget._goToHome(context);
+                  } else if (index == 2) {
+                    widget._goToProfile(context);
+                  }
+                },
+                selectedItemColor: const Color(0xFF8C6CFF),
+                unselectedItemColor: Colors.grey.shade500,
+                showUnselectedLabels: true,
+                items: [
+                  BottomNavigationBarItem(
+                    icon: Badge(
+                      isLabelVisible: unreadCount > 0,
+                      label: Text('$unreadCount'),
+                      child: const Icon(Icons.home_outlined),
+                    ),
+                    activeIcon: Badge(
+                      isLabelVisible: unreadCount > 0,
+                      label: Text('$unreadCount'),
+                      child: const Icon(Icons.home),
+                    ),
+                    label: 'Home',
+                  ),
+                  const BottomNavigationBarItem(
+                    icon: Icon(Icons.group_outlined),
+                    activeIcon: Icon(Icons.group),
+                    label: 'Groups',
+                  ),
+                  const BottomNavigationBarItem(
+                    icon: Icon(Icons.person_outline),
+                    activeIcon: Icon(Icons.person),
+                    label: 'Profile',
+                  ),
+                ],
+              );
             },
-            selectedItemColor: const Color(0xFF8C6CFF),
-            unselectedItemColor: Colors.grey.shade500,
-            showUnselectedLabels: true,
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(Icons.home_outlined),
-                activeIcon: Icon(Icons.home),
-                label: 'Home',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.group_outlined),
-                activeIcon: Icon(Icons.group),
-                label: 'Groups',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.person_outline),
-                activeIcon: Icon(Icons.person),
-                label: 'Profile',
-              ),
-            ],
           ),
         );
       },
@@ -2505,12 +3308,17 @@ class GroupDetailPage extends StatefulWidget {
   }
 
   Future<void> _leaveGroup(BuildContext context, String groupId) async {
+    String groupName = 'the group';
     try {
       final groupSnap = await FirebaseFirestore.instance
           .collection('groups')
           .doc(groupId)
           .get();
       final groupData = groupSnap.data();
+      groupName =
+          (groupData?['name'] as String?)?.trim().isNotEmpty == true
+              ? groupData!['name'] as String
+              : groupName;
       final createdBy = (groupData?['createdBy'] as String?) ?? '';
 
       if (createdBy.trim().isNotEmpty && createdBy == session.userId) {
@@ -2572,6 +3380,26 @@ class GroupDetailPage extends StatefulWidget {
         'groups': FieldValue.arrayRemove([groupId]),
       }, SetOptions(merge: true));
 
+      // Notify remaining members (best-effort)
+      unawaited(() async {
+        try {
+          final leaverName = await _resolveDisplayName(session);
+          final remainingSnap = await FirebaseFirestore.instance
+              .collection('users')
+              .where('groups', arrayContains: groupId)
+              .get();
+          final remainingIds =
+              remainingSnap.docs.map((d) => d.id).toList();
+          await NotificationService.instance.writeMemberLeftNotifications(
+            leavingUserId: session.userId,
+            leavingUserName: leaverName,
+            groupId: groupId,
+            groupName: groupName,
+            remainingMemberIds: remainingIds,
+          );
+        } catch (_) {}
+      }());
+
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Left group')),
@@ -2594,24 +3422,6 @@ class GroupDetailPage extends StatefulWidget {
     final membersStream = FirebaseFirestore.instance
         .collection('users')
         .where('groups', arrayContains: groupId)
-        .snapshots();
-
-    final now = DateTime.now();
-    final startOfToday = DateTime(now.year, now.month, now.day);
-    final startOfTomorrow = startOfToday.add(const Duration(days: 1));
-
-    final todaysPostsStream = FirebaseFirestore.instance
-        .collection('posts')
-        .where('groupId', isEqualTo: groupId)
-        .where(
-          'createdAt',
-          isGreaterThanOrEqualTo: Timestamp.fromDate(startOfToday),
-        )
-        .where(
-          'createdAt',
-          isLessThan: Timestamp.fromDate(startOfTomorrow),
-        )
-        .orderBy('createdAt', descending: true)
         .snapshots();
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -2801,6 +3611,7 @@ class GroupDetailPage extends StatefulWidget {
                                 builder: (_) => GroupFeedPage(
                                   groupId: groupId,
                                   groupName: groupName,
+                                  session: session,
                                 ),
                               ),
                             );
@@ -3053,6 +3864,23 @@ class GroupDetailPage extends StatefulWidget {
                                             SetOptions(merge: true),
                                           );
 
+                                          // Notify the new leader
+                                          unawaited(() async {
+                                            try {
+                                              final fromName =
+                                                  await _resolveDisplayName(
+                                                      session);
+                                              await NotificationService.instance
+                                                  .writeLeadershipTransferNotification(
+                                                newLeaderUserId: memberId,
+                                                fromUserId: session.userId,
+                                                fromName: fromName,
+                                                groupId: groupId,
+                                                groupName: groupName,
+                                              );
+                                            } catch (_) {}
+                                          }());
+
                                           if (context.mounted) {
                                             ScaffoldMessenger.of(context)
                                                 .showSnackBar(
@@ -3176,117 +4004,6 @@ class GroupDetailPage extends StatefulWidget {
                     ),
                   ),
                 ],
-
-                const SizedBox(height: 24),
-
-                const Text(
-                  "Today's Posts",
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF1D123D),
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: todaysPostsStream,
-                  builder: (context, postsSnapshot) {
-                    if (postsSnapshot.connectionState ==
-                        ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-
-                    if (postsSnapshot.hasError) {
-                      return Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: const Text(
-                          'Could not load posts yet.',
-                        ),
-                      );
-                    }
-
-                    final postDocs = postsSnapshot.data?.docs ?? [];
-
-                    if (postDocs.isEmpty) {
-                      return Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: const Text(
-                          'No proof-of-life posts have been shared in this group today yet.',
-                        ),
-                      );
-                    }
-
-                    return Column(
-                      children: postDocs.map((postDoc) {
-                        final postData = postDoc.data();
-                        final userName =
-                            (postData['userName'] as String?) ?? 'Unknown user';
-                        final caption =
-                            (postData['caption'] as String?) ?? '';
-                        final imageUrl =
-                            (postData['imageUrl'] as String?) ?? '';
-
-                        return Container(
-                          width: double.infinity,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                userName,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (caption.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                Text(
-                                  caption,
-                                  style: const TextStyle(fontSize: 14),
-                                ),
-                              ],
-                              if (imageUrl.isNotEmpty) ...[
-                                const SizedBox(height: 12),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(16),
-                                  child: Image.network(
-                                    imageUrl,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (context, error, stackTrace) {
-                                      return Container(
-                                        height: 180,
-                                        color: const Color(0xFFF6F2FF),
-                                        alignment: Alignment.center,
-                                        child: const Text('Could not load image'),
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    );
-                  },
-                ),
 
                 const SizedBox(height: 24),
 
@@ -3425,11 +4142,13 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
 class GroupFeedPage extends StatefulWidget {
   final String groupId;
   final String groupName;
+  final AppSession session;
 
   const GroupFeedPage({
     super.key,
     required this.groupId,
     required this.groupName,
+    required this.session,
   });
 
   @override
@@ -3437,13 +4156,20 @@ class GroupFeedPage extends StatefulWidget {
 }
 
 class _GroupFeedPageState extends State<GroupFeedPage> {
-  late DateTime _selectedDay;
+  final ScrollController _scrollController = ScrollController();
 
   @override
-  void initState() {
-    super.initState();
-    final now = DateTime.now();
-    _selectedDay = DateTime(now.year, now.month, now.day);
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      }
+    });
   }
 
   String _formatDayHeader(DateTime date) {
@@ -3486,38 +4212,11 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
     return '$hour:$minute $suffix';
   }
 
-  Future<void> _pickDay() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDay,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
-    );
-
-    if (picked != null) {
-      setState(() {
-        _selectedDay = DateTime(picked.year, picked.month, picked.day);
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final startOfSelectedDay = DateTime(
-      _selectedDay.year,
-      _selectedDay.month,
-      _selectedDay.day,
-    );
-
-    final startOfNextDay = startOfSelectedDay.add(const Duration(days: 1));
-
     final feedStream = FirebaseFirestore.instance
         .collection('posts')
         .where('groupId', isEqualTo: widget.groupId)
-        .where(
-          'createdAt',
-          isLessThan: Timestamp.fromDate(startOfNextDay),
-        )
         .orderBy('createdAt', descending: true)
         .snapshots();
 
@@ -3535,61 +4234,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
           ),
         ),
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Starting from',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.grey,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _formatDayHeader(_selectedDay),
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF1D123D),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: _pickDay,
-                    icon: const Icon(Icons.calendar_month_outlined),
-                    label: const Text('Choose Day'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF8C6CFF),
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
               stream: feedStream,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
@@ -3616,10 +4261,15 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                   );
                 }
 
+                _scrollToBottom();
+
+                // Firestore index uses DESC; reverse here so oldest→newest
+                final orderedDocs = docs.reversed.toList();
+
                 final groupedPosts = <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
                 final orderedDays = <String>[];
 
-                for (final doc in docs) {
+                for (final doc in orderedDocs) {
                   final data = doc.data();
                   final timestamp = data['createdAt'] as Timestamp?;
                   if (timestamp == null) continue;
@@ -3636,6 +4286,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 }
 
                 return ListView.builder(
+                  controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                   itemCount: orderedDays.length,
                   itemBuilder: (context, index) {
@@ -3645,34 +4296,73 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                         dayPosts.first.data()['createdAt'] as Timestamp;
                     final dayDate = firstTimestamp.toDate();
 
+                    final dayPrompt =
+                        dayPosts.first.data()['prompt'] as String? ?? '';
+
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const SizedBox(height: 12),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: Text(
-                            _formatDayHeader(dayDate),
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF1D123D),
+                        const SizedBox(height: 20),
+                        // ── Day header ──────────────────────────────────
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 14),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFB57CFF), Color(0xFF8C6CFF)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _formatDayHeader(dayDate),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white70,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                              if (dayPrompt.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  dayPrompt,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
+                        // ── Posts for this day ───────────────────────────
                         ...dayPosts.map((postDoc) {
                           final post = postDoc.data();
+                          final postId = postDoc.id;
+                          final postUserId =
+                              (post['userId'] as String?) ?? '';
                           final userName =
                               (post['userName'] as String?) ?? 'Unknown user';
+                          final userPhotoUrl =
+                              (post['userPhotoUrl'] as String?) ?? '';
                           final caption = (post['caption'] as String?) ?? '';
                           final imageUrl = (post['imageUrl'] as String?) ?? '';
                           final timestamp = post['createdAt'] as Timestamp?;
                           final postedAt = timestamp?.toDate();
+                          final isOwn =
+                              postUserId == widget.session.userId;
 
                           return Container(
                             width: double.infinity,
                             margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(24),
@@ -3680,46 +4370,105 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.person,
-                                      color: Color(0xFF8C6CFF),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        userName,
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                      16, 14, 8, 10),
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 18,
+                                        backgroundColor:
+                                            const Color(0xFFB388FF),
+                                        backgroundImage:
+                                            userPhotoUrl.isNotEmpty
+                                                ? NetworkImage(userPhotoUrl)
+                                                : null,
+                                        child: userPhotoUrl.isEmpty
+                                            ? const Icon(Icons.person,
+                                                size: 18,
+                                                color: Colors.white)
+                                            : null,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              userName,
+                                              style: const TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            if (postedAt != null)
+                                              Text(
+                                                _formatTime(postedAt),
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color:
+                                                      Colors.grey.shade600,
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
-                                    ),
-                                    if (postedAt != null)
-                                      Text(
-                                        _formatTime(postedAt),
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.grey.shade700,
-                                          fontWeight: FontWeight.w600,
+                                      if (isOwn)
+                                        IconButton(
+                                          icon: const Icon(
+                                              Icons.delete_outline,
+                                              size: 20),
+                                          color: Colors.grey.shade500,
+                                          tooltip: 'Delete post',
+                                          onPressed: () async {
+                                            final confirmed =
+                                                await showDialog<bool>(
+                                              context: context,
+                                              builder: (ctx) => AlertDialog(
+                                                title: const Text(
+                                                    'Delete post?'),
+                                                content: const Text(
+                                                    'This will permanently remove your post.'),
+                                                actions: [
+                                                  TextButton(
+                                                    onPressed: () =>
+                                                        Navigator.pop(
+                                                            ctx, false),
+                                                    child:
+                                                        const Text('Cancel'),
+                                                  ),
+                                                  TextButton(
+                                                    onPressed: () =>
+                                                        Navigator.pop(
+                                                            ctx, true),
+                                                    child: const Text(
+                                                      'Delete',
+                                                      style: TextStyle(
+                                                          color: Colors.red),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                            if (confirmed == true) {
+                                              await FirebaseFirestore.instance
+                                                  .collection('posts')
+                                                  .doc(postId)
+                                                  .delete();
+                                            }
+                                          },
                                         ),
-                                      ),
-                                  ],
-                                ),
-                                if (caption.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    caption,
-                                    style: const TextStyle(fontSize: 14),
+                                    ],
                                   ),
-                                ],
-                                if (imageUrl.isNotEmpty) ...[
-                                  const SizedBox(height: 12),
+                                ),
+                                if (imageUrl.isNotEmpty)
                                   ClipRRect(
-                                    borderRadius: BorderRadius.circular(18),
+                                    borderRadius: const BorderRadius.vertical(
+                                        bottom: Radius.zero),
                                     child: Image.network(
                                       imageUrl,
+                                      width: double.infinity,
                                       fit: BoxFit.cover,
                                       errorBuilder:
                                           (context, error, stackTrace) {
@@ -3728,13 +4477,23 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                           color: const Color(0xFFF1EBFF),
                                           alignment: Alignment.center,
                                           child: const Text(
-                                            'Could not load image',
-                                          ),
+                                              'Could not load image'),
                                         );
                                       },
                                     ),
                                   ),
-                                ],
+                                if (caption.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        16, 10, 16, 14),
+                                    child: Text(
+                                      caption,
+                                      style:
+                                          const TextStyle(fontSize: 14),
+                                    ),
+                                  )
+                                else
+                                  const SizedBox(height: 8),
                               ],
                             ),
                           );
@@ -3745,9 +4504,6 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 );
               },
             ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -3846,13 +4602,6 @@ class _CreatePostPageState extends State<CreatePostPage> {
   Future<void> _submitPost() async {
     final caption = _captionController.text.trim();
 
-    if (_selectedImage == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please choose a photo first.')),
-      );
-      return;
-    }
-
     if (caption.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please add a caption.')),
@@ -3869,23 +4618,17 @@ class _CreatePostPageState extends State<CreatePostPage> {
       final promptText = _effectivePromptForPost();
       final promptDate = _promptDateKey(now);
 
-      final imageUrl = await _uploadImage(_selectedImage!);
+      final imageUrl =
+          _selectedImage != null ? await _uploadImage(_selectedImage!) : '';
 
-      await FirebaseFirestore.instance.collection('posts').add({
+      final posterName = await _resolveDisplayName(widget.session);
+
+      final postRef =
+          await FirebaseFirestore.instance.collection('posts').add({
         'groupId': widget.groupId,
         'groupName': widget.groupName,
         'userId': widget.session.userId,
-        'userName':
-            (widget.session.googleAccount?.displayName ??
-                        widget.session.firebaseUser?.displayName ??
-                        '')
-                    .trim()
-                    .isNotEmpty
-                ? (widget.session.googleAccount?.displayName ??
-                        widget.session.firebaseUser?.displayName ??
-                        '')
-                    .trim()
-                : widget.session.email,
+        'userName': posterName,
         'userEmail': widget.session.email,
         'userPhotoUrl': widget.session.photoUrl ?? '',
         'caption': caption,
@@ -3894,6 +4637,28 @@ class _CreatePostPageState extends State<CreatePostPage> {
         'promptDate': promptDate,
         'createdAt': FieldValue.serverTimestamp(),
       });
+
+      // Fan out in-app notifications to group members (best-effort)
+      unawaited(() async {
+        try {
+          final membersSnap = await FirebaseFirestore.instance
+              .collection('users')
+              .where('groups', arrayContains: widget.groupId)
+              .get();
+          final memberIds = membersSnap.docs.map((d) => d.id).toList();
+          await NotificationService.instance.writePostNotifications(
+            postingUserId: widget.session.userId,
+            postingUserName: posterName,
+            groupId: widget.groupId,
+            groupName: widget.groupName,
+            postId: postRef.id,
+            caption: caption,
+            memberIds: memberIds,
+          );
+        } catch (_) {
+          // Notification fan-out failure must never block the post flow
+        }
+      }());
 
       if (!mounted) return;
 
@@ -4393,7 +5158,6 @@ class _ProfilePageState extends State<ProfilePage> {
         final email = (data?['email'] as String?) ?? widget.session.email;
         final groupsCount =
             (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
-        const postsCount = 0;
 
         final photoUrl =
             (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
@@ -4535,40 +5299,51 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                         const SizedBox(width: 16),
                         Expanded(
-                          child: Container(
-                            height: 110,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(24),
-                              gradient: const LinearGradient(
-                                colors: [
-                                  Color(0xFFFFE4EC),
-                                  Color(0xFFFFF0F4),
-                                ],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                            ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  '$postsCount',
-                                  style: const TextStyle(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFFE57373),
+                          child: StreamBuilder<QuerySnapshot>(
+                            stream: FirebaseFirestore.instance
+                                .collection('posts')
+                                .where('userId',
+                                    isEqualTo: widget.session.userId)
+                                .snapshots(),
+                            builder: (context, postsSnap) {
+                              final postsCount =
+                                  postsSnap.data?.docs.length ?? 0;
+                              return Container(
+                                height: 110,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(24),
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xFFFFE4EC),
+                                      Color(0xFFFFF0F4),
+                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Posts',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: Colors.grey.shade700,
-                                  ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      '$postsCount',
+                                      style: const TextStyle(
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFE57373),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Posts',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: Colors.grey.shade700,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
+                              );
+                            },
                           ),
                         ),
                       ],
@@ -4824,33 +5599,47 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
           ),
-          bottomNavigationBar: BottomNavigationBar(
-            currentIndex: 2,
-            onTap: (index) {
-              if (index == 0) {
-                _goToHome(context);
-              } else if (index == 1) {
-                _goToGroups(context);
-              }
+          bottomNavigationBar: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('notifications')
+                .where('toUserId', isEqualTo: widget.session.userId)
+                .where('read', isEqualTo: false)
+                .snapshots(),
+            builder: (context, unreadSnap) {
+              final unreadCount = unreadSnap.data?.docs.length ?? 0;
+              return BottomNavigationBar(
+                currentIndex: 2,
+                onTap: (index) {
+                  if (index == 0) {
+                    _goToHome(context);
+                  } else if (index == 1) {
+                    _goToGroups(context);
+                  }
+                },
+                selectedItemColor: const Color(0xFF8C6CFF),
+                unselectedItemColor: Colors.grey.shade500,
+                showUnselectedLabels: true,
+                items: [
+                  BottomNavigationBarItem(
+                    icon: Badge(
+                      isLabelVisible: unreadCount > 0,
+                      label: Text('$unreadCount'),
+                      child: const Icon(Icons.home_outlined),
+                    ),
+                    label: 'Home',
+                  ),
+                  const BottomNavigationBarItem(
+                    icon: Icon(Icons.group_outlined),
+                    label: 'Groups',
+                  ),
+                  const BottomNavigationBarItem(
+                    icon: Icon(Icons.person_outline),
+                    activeIcon: Icon(Icons.person),
+                    label: 'Profile',
+                  ),
+                ],
+              );
             },
-            selectedItemColor: const Color(0xFF8C6CFF),
-            unselectedItemColor: Colors.grey.shade500,
-            showUnselectedLabels: true,
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(Icons.home_outlined),
-                label: 'Home',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.group_outlined),
-                label: 'Groups',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.person_outline),
-                activeIcon: Icon(Icons.person),
-                label: 'Profile',
-              ),
-            ],
           ),
         );
       },
