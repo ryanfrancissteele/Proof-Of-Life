@@ -4905,6 +4905,249 @@ class _CreatePostPageState extends State<CreatePostPage> {
   }
 }
 
+class PersonalFeedPage extends StatelessWidget {
+  final AppSession session;
+
+  const PersonalFeedPage({
+    super.key,
+    required this.session,
+  });
+
+  String _formatDayHeader(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final cleanDate = DateTime(date.year, date.month, date.day);
+
+    if (cleanDate == today) return 'Today';
+    if (cleanDate == yesterday) return 'Yesterday';
+
+    const months = [
+      '',
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+
+    return '${months[date.month]} ${date.day}, ${date.year}';
+  }
+
+  String _formatTime(DateTime date) {
+    int hour = date.hour;
+    final minute = date.minute.toString().padLeft(2, '0');
+    final suffix = hour >= 12 ? 'PM' : 'AM';
+
+    hour = hour % 12;
+    if (hour == 0) hour = 12;
+
+    return '$hour:$minute $suffix';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final personalFeedStream = FirebaseFirestore.instance
+        .collection('posts')
+        .where('userId', isEqualTo: session.userId)
+        .orderBy('createdAt', descending: true)
+        .snapshots();
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: const Text(
+          'Your Posts',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF1D123D),
+          ),
+        ),
+      ),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: personalFeedStream,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Could not load your personal feed:\n${snapshot.error}',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+
+          final docs = snapshot.data?.docs ?? [];
+
+          if (docs.isEmpty) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'You have not posted anything yet.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+
+          final groupedPosts =
+          <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+          final orderedDays = <String>[];
+
+          for (final doc in docs) {
+            final data = doc.data();
+            final timestamp = data['createdAt'] as Timestamp?;
+            if (timestamp == null) continue;
+
+            final date = timestamp.toDate();
+            final dayKey = '${date.year}-${date.month}-${date.day}';
+
+            if (!groupedPosts.containsKey(dayKey)) {
+              groupedPosts[dayKey] = [];
+              orderedDays.add(dayKey);
+            }
+
+            groupedPosts[dayKey]!.add(doc);
+          }
+
+          return ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            itemCount: orderedDays.length,
+            itemBuilder: (context, index) {
+              final dayKey = orderedDays[index];
+              final dayPosts = groupedPosts[dayKey]!;
+              final firstTimestamp =
+              dayPosts.first.data()['createdAt'] as Timestamp;
+              final dayDate = firstTimestamp.toDate();
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 12),
+                  Text(
+                    _formatDayHeader(dayDate),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1D123D),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ...dayPosts.map((postDoc) {
+                    final post = postDoc.data();
+                    final groupName =
+                        (post['groupName'] as String?) ?? 'Unknown group';
+                    final caption = (post['caption'] as String?) ?? '';
+                    final imageUrl = (post['imageUrl'] as String?) ?? '';
+                    final prompt = (post['prompt'] as String?) ?? '';
+                    final timestamp = post['createdAt'] as Timestamp?;
+                    final postedAt = timestamp?.toDate();
+
+                    return Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: const Color(0xFFE6DAFF)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.group_outlined,
+                                color: Color(0xFF8C6CFF),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  groupName,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if (postedAt != null)
+                                Text(
+                                  _formatTime(postedAt),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey.shade700,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (prompt.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              'Prompt: $prompt',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.grey.shade700,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ],
+                          if (caption.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              caption,
+                              style: const TextStyle(fontSize: 14),
+                            ),
+                          ],
+                          if (imageUrl.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(18),
+                              child: Image.network(
+                                imageUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) {
+                                  return Container(
+                                    height: 180,
+                                    color: const Color(0xFFF1EBFF),
+                                    alignment: Alignment.center,
+                                    child: const Text('Could not load image'),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
 
 class ProfilePage extends StatefulWidget {
   final AppSession session;
@@ -4943,6 +5186,16 @@ class _ProfilePageState extends State<ProfilePage> {
           auth: widget.auth,
         ),
         slideFromRight: false,
+      ),
+    );
+  }
+
+  void _goToPersonalFeed(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PersonalFeedPage(
+          session: widget.session,
+        ),
       ),
     );
   }
@@ -5156,6 +5409,11 @@ class _ProfilePageState extends State<ProfilePage> {
                 '');
 
         final email = (data?['email'] as String?) ?? widget.session.email;
+        final userPostsStream = FirebaseFirestore.instance
+            .collection('posts')
+            .where('userId', isEqualTo: widget.session.userId)
+            .orderBy('createdAt', descending: true)
+            .snapshots();
         final groupsCount =
             (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
 
@@ -5299,48 +5557,106 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                         const SizedBox(width: 16),
                         Expanded(
-                          child: StreamBuilder<QuerySnapshot>(
+                          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                             stream: FirebaseFirestore.instance
                                 .collection('posts')
-                                .where('userId',
-                                    isEqualTo: widget.session.userId)
+                                .where('userId', isEqualTo: widget.session.userId)
+                                .orderBy('createdAt', descending: true)
                                 .snapshots(),
                             builder: (context, postsSnap) {
-                              final postsCount =
-                                  postsSnap.data?.docs.length ?? 0;
-                              return Container(
-                                height: 110,
-                                decoration: BoxDecoration(
+                              if (postsSnap.hasError) {
+                                return InkWell(
                                   borderRadius: BorderRadius.circular(24),
-                                  gradient: const LinearGradient(
-                                    colors: [
-                                      Color(0xFFFFE4EC),
-                                      Color(0xFFFFF0F4),
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
+                                  onTap: () => _goToPersonalFeed(context),
+                                  child: Container(
+                                    height: 110,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(24),
+                                      gradient: const LinearGradient(
+                                        colors: [
+                                          Color(0xFFFFE4EC),
+                                          Color(0xFFFFF0F4),
+                                        ],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                    ),
+                                    child: const Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          '!',
+                                          style: TextStyle(
+                                            fontSize: 28,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFFE57373),
+                                          ),
+                                        ),
+                                        SizedBox(height: 4),
+                                        Text('Posts'),
+                                        SizedBox(height: 4),
+                                        Text(
+                                          'Error loading',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF8C6CFF),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      '$postsCount',
-                                      style: const TextStyle(
-                                        fontSize: 28,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFFE57373),
-                                      ),
+                                );
+                              }
+
+                              final postsCount = postsSnap.data?.docs.length ?? 0;
+
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(24),
+                                onTap: () => _goToPersonalFeed(context),
+                                child: Container(
+                                  height: 110,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(24),
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        Color(0xFFFFE4EC),
+                                        Color(0xFFFFF0F4),
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
                                     ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      'Posts',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        color: Colors.grey.shade700,
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        '$postsCount',
+                                        style: const TextStyle(
+                                          fontSize: 28,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFE57373),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Posts',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      const Text(
+                                        'View feed',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF8C6CFF),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               );
                             },
