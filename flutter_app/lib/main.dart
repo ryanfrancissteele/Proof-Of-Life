@@ -2225,7 +2225,10 @@ class _HomePageState extends State<HomePage> {
                               ),
                               const SizedBox(height: 8),
                               ...posts.map(
-                                (doc) => _RecentPostCard(doc: doc),
+                                (doc) => _RecentPostCard(
+                                doc: doc,
+                                session: widget.session,
+                                ),
                               ),
                             ],
                           );
@@ -2303,6 +2306,38 @@ Future<String> _resolveDisplayName(AppSession session) async {
           '')
       .trim();
   return displayName.isNotEmpty ? displayName : session.email;
+}
+
+// -------- Like helper function -----------------------------------------
+Future<void> toggleLikeOnPost({
+  required String postId,
+  required String currentUserId,
+}) async {
+  final postRef = FirebaseFirestore.instance.collection('posts').doc(postId);
+
+  await FirebaseFirestore.instance.runTransaction((transaction) async {
+    final snapshot = await transaction.get(postRef);
+
+    if (!snapshot.exists) return;
+
+    final data = snapshot.data() as Map<String, dynamic>;
+    final likedBy = List<String>.from((data['likedBy'] as List?) ?? []);
+    final likeCount = (data['likeCount'] as int?) ?? 0;
+
+    if (likedBy.contains(currentUserId)) {
+      likedBy.remove(currentUserId);
+      transaction.update(postRef, {
+        'likedBy': likedBy,
+        'likeCount': likeCount > 0 ? likeCount - 1 : 0,
+      });
+    } else {
+      likedBy.add(currentUserId);
+      transaction.update(postRef, {
+        'likedBy': likedBy,
+        'likeCount': likeCount + 1,
+      });
+    }
+  });
 }
 
 // ─── Notification Tile ───────────────────────────────────────────────────────
@@ -2431,8 +2466,12 @@ class _NotificationTile extends StatelessWidget {
 
 class _RecentPostCard extends StatelessWidget {
   final QueryDocumentSnapshot<Map<String, dynamic>> doc;
+  final AppSession session;
 
-  const _RecentPostCard({required this.doc});
+  const _RecentPostCard({
+    required this.doc,
+    required this.session,
+  });
 
   String _relativeTime(DateTime dt) {
     final diff = DateTime.now().difference(dt);
@@ -2451,6 +2490,12 @@ class _RecentPostCard extends StatelessWidget {
     final imageUrl = data['imageUrl'] as String? ?? '';
     final userPhotoUrl = data['userPhotoUrl'] as String? ?? '';
     final createdAt = data['createdAt'] as Timestamp?;
+    final postId = doc.id;
+    final postOwnerId = data['userId'] as String? ?? '';
+    final likeCount = (data['likeCount'] as int?) ?? 0;
+    final likedBy = List<String>.from((data['likedBy'] as List?) ?? []);
+    final isLiked = likedBy.contains(session.userId);
+    final isOwnPost = postOwnerId == session.userId;
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -2523,14 +2568,49 @@ class _RecentPostCard extends StatelessWidget {
             ),
           if (caption.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
               child: Text(
                 caption,
                 style: const TextStyle(fontSize: 14),
               ),
             )
           else
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+            child: Row(
+              children: [
+                IconButton(
+                  onPressed: isOwnPost
+                      ? null
+                      : () => toggleLikeOnPost(
+                    postId: postId,
+                    currentUserId: session.userId,
+                  ),
+                  icon: Icon(
+                    isLiked ? Icons.favorite : Icons.favorite_border,
+                    color: isLiked ? Colors.redAccent : Colors.grey.shade700,
+                  ),
+                ),
+                Text(
+                  '$likeCount',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  likeCount == 1 ? 'like' : 'likes',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -4264,7 +4344,8 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 _scrollToBottom();
 
                 // Firestore index uses DESC; reverse here so oldest→newest
-                final orderedDocs = docs.reversed.toList();
+                // final orderedDocs = docs.reversed.toList();
+                final orderedDocs = docs.toList();
 
                 final groupedPosts = <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
                 final orderedDays = <String>[];
@@ -4303,7 +4384,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const SizedBox(height: 20),
-                        // ── Day header ──────────────────────────────────
+                        //  day header
                         Container(
                           width: double.infinity,
                           margin: const EdgeInsets.only(bottom: 12),
@@ -4343,7 +4424,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                             ],
                           ),
                         ),
-                        // ── Posts for this day ───────────────────────────
+                        // individual post rendering
                         ...dayPosts.map((postDoc) {
                           final post = postDoc.data();
                           final postId = postDoc.id;
@@ -4357,8 +4438,13 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                           final imageUrl = (post['imageUrl'] as String?) ?? '';
                           final timestamp = post['createdAt'] as Timestamp?;
                           final postedAt = timestamp?.toDate();
-                          final isOwn =
-                              postUserId == widget.session.userId;
+                          final isOwn = postUserId == widget.session.userId;
+                          final postOwnerId = post['userId'] as String? ?? '';
+                          final likeCount = (post['likeCount'] as int?) ?? 0;
+                          final likedBy = List<String>.from((post['likedBy'] as List?) ?? []);
+                          final isLiked = likedBy.contains(widget.session.userId);
+                          final isOwnPost = postOwnerId == widget.session.userId;
+
 
                           return Container(
                             width: double.infinity,
@@ -4494,6 +4580,41 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                   )
                                 else
                                   const SizedBox(height: 8),
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                                  child: Row(
+                                    children: [
+                                      IconButton(
+                                        onPressed: isOwnPost
+                                            ? null
+                                            : () => toggleLikeOnPost(
+                                              postId: postId,
+                                              currentUserId: widget.session.userId,
+                                        ),
+                                        icon: Icon(
+                                          isLiked ? Icons.favorite : Icons.favorite_border,
+                                          color: isLiked ? Colors.redAccent : Colors.grey.shade700,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$likeCount',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        likeCount == 1 ? 'like' : 'likes',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ],
                             ),
                           );
@@ -4635,6 +4756,8 @@ class _CreatePostPageState extends State<CreatePostPage> {
         'imageUrl': imageUrl,
         'prompt': promptText,
         'promptDate': promptDate,
+            'likeCount': 0,
+            'likedBy': <String>[],
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -5059,6 +5182,12 @@ class PersonalFeedPage extends StatelessWidget {
                     final prompt = (post['prompt'] as String?) ?? '';
                     final timestamp = post['createdAt'] as Timestamp?;
                     final postedAt = timestamp?.toDate();
+                    final postId = postDoc.id;
+                    final postOwnerId = post['userId'] as String? ?? '';
+                    final likeCount = (post['likeCount'] as int?) ?? 0;
+                    final likedBy = List<String>.from((post['likedBy'] as List?) ?? []);
+                    final isLiked = likedBy.contains(session.userId);
+                    final isOwnPost = postOwnerId == session.userId;
 
                     return Container(
                       width: double.infinity,
@@ -5135,6 +5264,7 @@ class PersonalFeedPage extends StatelessWidget {
                               ),
                             ),
                           ],
+
                         ],
                       ),
                     );
@@ -5414,16 +5544,9 @@ class _ProfilePageState extends State<ProfilePage> {
             .where('userId', isEqualTo: widget.session.userId)
             .orderBy('createdAt', descending: true)
             .snapshots();
-        final groupsCount =
-            (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
-
-        final photoUrl =
-            (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
-
-        final initial = (fullName.isNotEmpty
-                ? fullName[0]
-                : (email.isNotEmpty ? email[0] : 'U'))
-            .toUpperCase();
+        final groupsCount = (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
+        final photoUrl = (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
+        final initial = (fullName.isNotEmpty ? fullName[0] : (email.isNotEmpty ? email[0] : 'U')).toUpperCase();
 
         return Scaffold(
           backgroundColor: Colors.transparent,
