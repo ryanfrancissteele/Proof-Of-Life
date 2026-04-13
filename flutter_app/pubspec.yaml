@@ -11,8 +11,8 @@ dependencies:
   flutter:
     sdk: flutter
 
-  firebase_storage:
   image_picker:
+  aws_s3_upload_lite: ^0.1.7
   firebase_messaging: ^15.0.0
   flutter_local_notifications: ^17.0.0
   timezone: ^0.9.0

@@ -1,16 +1,15 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
-import 'dart:io';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
+import 's3_storage_service.dart';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -1564,17 +1563,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   Future<String> _uploadProfilePicture(XFile file) async {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final path = 'profilePictures/${widget.session.userId}/$timestamp.jpg';
-    final ref = FirebaseStorage.instance.ref().child(path);
-
-    if (kIsWeb) {
-      final Uint8List bytes = await file.readAsBytes();
-      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
-    } else {
-      await ref.putFile(File(file.path));
-    }
-
-    return await ref.getDownloadURL();
+    final key = 'profilePictures/${widget.session.userId}/$timestamp.jpg';
+    final bytes = await file.readAsBytes();
+    return S3StorageService.uploadBytes(
+      bytes: bytes,
+      key: key,
+      contentType: 'image/jpeg',
+    );
   }
 
   Future<void> _pickPicture() async {
@@ -4650,7 +4645,8 @@ class _CreatePostPageState extends State<CreatePostPage> {
   final TextEditingController _captionController = TextEditingController();
   final ImagePicker _imagePicker = ImagePicker();
 
-  File? _selectedImage;
+  XFile? _selectedImage;
+  Uint8List? _selectedImageBytes;
   bool _isPosting = false;
   String? _todayPrompt;
   bool _promptLoading = true;
@@ -4701,23 +4697,22 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
     if (picked == null) return;
 
+    final bytes = await picked.readAsBytes();
     setState(() {
-      _selectedImage = File(picked.path);
+      _selectedImage = picked;
+      _selectedImageBytes = bytes;
     });
   }
 
-  Future<String> _uploadImage(File file) async {
+  Future<String> _uploadImage(XFile file) async {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final fileName = '${widget.session.userId}_$timestamp.jpg';
-
-    final ref = FirebaseStorage.instance
-        .ref()
-        .child('posts')
-        .child(widget.groupId)
-        .child(fileName);
-
-    await ref.putFile(file);
-    return await ref.getDownloadURL();
+    final key = 'posts/${widget.groupId}/${widget.session.userId}_$timestamp.jpg';
+    final bytes = _selectedImageBytes ?? await file.readAsBytes();
+    return S3StorageService.uploadBytes(
+      bytes: bytes,
+      key: key,
+      contentType: 'image/jpeg',
+    );
   }
 
   Future<void> _submitPost() async {
@@ -4911,8 +4906,8 @@ class _CreatePostPageState extends State<CreatePostPage> {
                     )
                   : ClipRRect(
                       borderRadius: BorderRadius.circular(24),
-                      child: Image.file(
-                        _selectedImage!,
+                      child: Image.memory(
+                        _selectedImageBytes!,
                         fit: BoxFit.cover,
                       ),
                     ),
