@@ -1563,7 +1563,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   Future<String> _uploadProfilePicture(XFile file) async {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final key = 'profilePictures/${widget.session.userId}/$timestamp.jpg';
+    final key = 'profile-photos/${widget.session.userId}/$timestamp.jpg';
     final bytes = await file.readAsBytes();
     return S3StorageService.uploadBytes(
       bytes: bytes,
@@ -2509,13 +2509,26 @@ class _RecentPostCard extends StatelessWidget {
                 CircleAvatar(
                   radius: 18,
                   backgroundColor: const Color(0xFFB388FF),
-                  backgroundImage: userPhotoUrl.isNotEmpty
-                      ? NetworkImage(userPhotoUrl)
-                      : null,
-                  child: userPhotoUrl.isEmpty
-                      ? const Icon(Icons.person,
-                          size: 18, color: Colors.white)
-                      : null,
+                  child: ClipOval(
+                    child: userPhotoUrl.isNotEmpty
+                        ? Image.network(
+                            userPhotoUrl,
+                            fit: BoxFit.cover,
+                            width: 36,
+                            height: 36,
+                            errorBuilder:
+                                (context, error, stackTrace) => const Icon(
+                              Icons.person,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.person,
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -3795,17 +3808,26 @@ class GroupDetailPage extends StatefulWidget {
                                 children: [
                                   CircleAvatar(
                                     radius: 22,
-                                    backgroundColor:
-                                        const Color(0xFFB388FF),
-                                    backgroundImage: profilePicture.isNotEmpty
-                                        ? NetworkImage(profilePicture)
-                                        : null,
-                                    child: profilePicture.isEmpty
-                                        ? const Icon(
-                                            Icons.person,
-                                            color: Colors.white,
-                                          )
-                                        : null,
+                                    backgroundColor: const Color(0xFFB388FF),
+                                    child: ClipOval(
+                                      child: profilePicture.isNotEmpty
+                                          ? Image.network(
+                                              profilePicture,
+                                              fit: BoxFit.cover,
+                                              width: 44,
+                                              height: 44,
+                                              errorBuilder:
+                                                  (context, error, stackTrace) =>
+                                                      const Icon(
+                                                Icons.person,
+                                                color: Colors.white,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.person,
+                                              color: Colors.white,
+                                            ),
+                                    ),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -4458,17 +4480,27 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                     children: [
                                       CircleAvatar(
                                         radius: 18,
-                                        backgroundColor:
-                                            const Color(0xFFB388FF),
-                                        backgroundImage:
-                                            userPhotoUrl.isNotEmpty
-                                                ? NetworkImage(userPhotoUrl)
-                                                : null,
-                                        child: userPhotoUrl.isEmpty
-                                            ? const Icon(Icons.person,
-                                                size: 18,
-                                                color: Colors.white)
-                                            : null,
+                                        backgroundColor: const Color(0xFFB388FF),
+                                        child: ClipOval(
+                                          child: userPhotoUrl.isNotEmpty
+                                              ? Image.network(
+                                                  userPhotoUrl,
+                                                  fit: BoxFit.cover,
+                                                  width: 36,
+                                                  height: 36,
+                                                  errorBuilder: (context, error, stackTrace) =>
+                                                      const Icon(
+                                                    Icons.person,
+                                                    size: 18,
+                                                    color: Colors.white,
+                                                  ),
+                                                )
+                                              : const Icon(
+                                                  Icons.person,
+                                                  size: 18,
+                                                  color: Colors.white,
+                                                ),
+                                        ),
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
@@ -5290,6 +5322,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _isDeleting = false;
+  final ImagePicker _picker = ImagePicker();
 
   void _goToHome(BuildContext context) {
     Navigator.of(context).pushReplacement(
@@ -5419,38 +5452,38 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  Future<void> _editPhotoUrl(String currentUrl) async {
-    final controller = TextEditingController(text: currentUrl);
+  Future<String> _uploadProfilePicture(XFile file) async {
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final key = 'profile-photos/${widget.session.userId}/$timestamp.jpg';
+    final bytes = await file.readAsBytes();
+    return S3StorageService.uploadBytes(
+      bytes: bytes,
+      key: key,
+      contentType: 'image/jpeg',
+    );
+  }
+
+  Future<void> _pickAndUploadProfilePhoto() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+    );
+    if (picked == null) return;
 
     try {
-      final result = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Update profile photo'),
-          content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(
-              labelText: 'Image URL',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-              child: const Text('Save'),
-            ),
-          ],
+      final photoUrl = await _uploadProfilePicture(picked);
+      if (photoUrl.trim().isEmpty) {
+        throw StateError('S3 upload returned an empty URL.');
+      }
+      await _updateProfileFields({'profilePicture': photoUrl});
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to upload photo. Please try again.'),
+          behavior: SnackBarBehavior.floating,
         ),
       );
-
-      if (result != null) {
-        await _updateProfileFields({'profilePicture': result});
-      }
-    } finally {
-      controller.dispose();
     }
   }
 
@@ -5621,7 +5654,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                           const SizedBox(height: 8),
                           TextButton(
-                            onPressed: () => _editPhotoUrl(photoUrl ?? ''),
+                            onPressed: _pickAndUploadProfilePhoto,
                             child: const Text(
                               'Change photo',
                               style: TextStyle(
