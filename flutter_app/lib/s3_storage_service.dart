@@ -31,21 +31,38 @@ class S3StorageService {
       );
     }
 
-    final normalizedKey = key.replaceAll('\\', '/');
-    final slashIndex = normalizedKey.lastIndexOf('/');
-    final destDir = slashIndex >= 0 ? normalizedKey.substring(0, slashIndex) : '';
-    final filename = slashIndex >= 0 ? normalizedKey.substring(slashIndex + 1) : normalizedKey;
+    final normalizedKey = key
+        .trim()
+        .replaceAll('\\', '/')
+        .replaceFirst(RegExp(r'^/+'), '');
+    if (normalizedKey.isEmpty || normalizedKey.endsWith('/')) {
+      throw ArgumentError.value(
+        key,
+        'key',
+        'S3 object key must include a filename.',
+      );
+    }
 
-    return AwsS3.upload(
+    final uploadedUrl = await AwsS3.upload(
       accessKey: _accessKey,
       secretKey: _secretKey,
       file: bytes,
       bucket: _bucket,
       region: _region,
-      destDir: destDir,
-      filename: filename,
-      acl: ACL.private,
+      destDir: '',
+      filename: 'unused',
+      key: normalizedKey,
+      acl: ACL.bucket_owner_full_control,
       contentType: contentType,
     );
+
+    final uploadedUri = Uri.tryParse(uploadedUrl);
+    if (uploadedUri == null ||
+        uploadedUri.path.isEmpty ||
+        uploadedUri.path == '/') {
+      throw StateError('S3 returned an invalid URL: $uploadedUrl');
+    }
+
+    return uploadedUrl;
   }
 }

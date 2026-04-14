@@ -503,7 +503,8 @@ class MyApp extends StatelessWidget {
           backgroundColor: deepInk.withValues(alpha: 0.92),
           contentTextStyle: const TextStyle(color: Colors.white),
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         ),
         bottomNavigationBarTheme: const BottomNavigationBarThemeData(
           backgroundColor: Colors.transparent,
@@ -650,7 +651,8 @@ class AppSession {
   });
 
   bool get isPasswordUser => provider == 'password';
-  bool get isEmailVerified => !isPasswordUser || (firebaseUser?.emailVerified ?? false);
+  bool get isEmailVerified =>
+      !isPasswordUser || (firebaseUser?.emailVerified ?? false);
 
   Future<void> signOut() async {
     if (provider == 'google') {
@@ -682,7 +684,8 @@ class AppAuth extends ChangeNotifier {
   }
 
   void init() {
-    _firebaseSub = FirebaseAuth.instance.authStateChanges().listen((user) async {
+    _firebaseSub =
+        FirebaseAuth.instance.authStateChanges().listen((user) async {
       if (_isDisposed) return;
       if (user == null) {
         if (session?.provider == 'password') {
@@ -744,7 +747,8 @@ class AppAuth extends ChangeNotifier {
   }
 
   Future<void> _saveGoogleUserToFirestore(GoogleSignInAccount account) async {
-    final userDoc = FirebaseFirestore.instance.collection('users').doc(account.id);
+    final userDoc =
+        FirebaseFirestore.instance.collection('users').doc(account.id);
 
     final existingSnap = await userDoc.get();
     final existingData = existingSnap.data() ?? <String, dynamic>{};
@@ -752,17 +756,18 @@ class AppAuth extends ChangeNotifier {
     final displayName = account.displayName ?? '';
     final nameParts = displayName.trim().split(' ');
     final parsedFirst = nameParts.isNotEmpty ? nameParts.first : '';
-    final parsedLast = nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
+    final parsedLast =
+        nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
 
     final firstName =
         (existingData['firstName'] as String?)?.trim().isNotEmpty == true
             ? (existingData['firstName'] as String).trim()
             : parsedFirst;
 
-    final lastName = (existingData['lastName'] as String?)?.trim().isNotEmpty ==
-            true
-        ? (existingData['lastName'] as String).trim()
-        : parsedLast;
+    final lastName =
+        (existingData['lastName'] as String?)?.trim().isNotEmpty == true
+            ? (existingData['lastName'] as String).trim()
+            : parsedLast;
 
     final Map<String, dynamic> payload = {
       'firstName': firstName,
@@ -862,7 +867,10 @@ class AppAuth extends ChangeNotifier {
       photoUrl: refreshed.photoURL,
     );
 
-    await FirebaseFirestore.instance.collection('users').doc(refreshed.uid).set({
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(refreshed.uid)
+        .set({
       'emailVerified': refreshed.emailVerified,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
@@ -1325,7 +1333,10 @@ class _EmailAuthPageState extends State<EmailAuthPage> {
       }
     } on FirebaseAuthException catch (e) {
       final code = e.code.toLowerCase();
-      if (_isLogin && (code == 'user-not-found' || code == 'wrong-password' || code == 'invalid-credential')) {
+      if (_isLogin &&
+          (code == 'user-not-found' ||
+              code == 'wrong-password' ||
+              code == 'invalid-credential')) {
         setState(() {
           _error = code == 'user-not-found'
               ? 'No account found for that email.'
@@ -1367,7 +1378,8 @@ class _EmailAuthPageState extends State<EmailAuthPage> {
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Account exists — please log in instead.')),
+            const SnackBar(
+                content: Text('Account exists — please log in instead.')),
           );
         }
       } else {
@@ -1563,7 +1575,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   Future<String> _uploadProfilePicture(XFile file) async {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final key = 'profilePictures/${widget.session.userId}/$timestamp.jpg';
+    final key = 'profile-photos/${widget.session.userId}/$timestamp.jpg';
     final bytes = await file.readAsBytes();
     return S3StorageService.uploadBytes(
       bytes: bytes,
@@ -1573,7 +1585,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Future<void> _pickPicture() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+    final picked =
+        await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
     if (picked == null) return;
     setState(() => _picked = picked);
   }
@@ -1598,7 +1611,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
         photoUrl = await _uploadProfilePicture(_picked!);
       }
 
-      await FirebaseFirestore.instance.collection('users').doc(widget.session.userId).set({
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.session.userId)
+          .set({
         'firstName': firstName,
         'lastName': lastName,
         if (photoUrl != null) 'profilePicture': photoUrl,
@@ -1645,7 +1661,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
                       color: Colors.white,
                       border: Border.all(color: const Color(0xFFE6DAFF)),
                     ),
-                    child: const Icon(Icons.add_a_photo_outlined, color: Color(0xFF8C6CFF)),
+                    child: const Icon(Icons.add_a_photo_outlined,
+                        color: Color(0xFF8C6CFF)),
                   ),
                 ),
               ),
@@ -1657,7 +1674,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   labelText: 'First name',
                   filled: true,
                   fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18)),
                 ),
               ),
               const SizedBox(height: 12),
@@ -1668,14 +1686,16 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   labelText: 'Last name',
                   filled: true,
                   fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18)),
                 ),
               ),
               const SizedBox(height: 14),
               if (_error != null)
                 Text(
                   _error!,
-                  style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                      color: Colors.red, fontWeight: FontWeight.w600),
                 ),
               const Spacer(),
               SizedBox(
@@ -1685,7 +1705,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF8C6CFF),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(26)),
                     elevation: 0,
                   ),
                   child: Text(_saving ? 'Saving…' : 'Finish'),
@@ -1785,12 +1806,10 @@ class _HomePageState extends State<HomePage> {
     await batch.commit();
   }
 
-  Future<void> _startPost(
-      BuildContext context, List<String> groupIds) async {
+  Future<void> _startPost(BuildContext context, List<String> groupIds) async {
     if (groupIds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Join a group first to share a post.')),
+        const SnackBar(content: Text('Join a group first to share a post.')),
       );
       return;
     }
@@ -1857,13 +1876,11 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               ...groupDocs.map((doc) {
-                final name =
-                    (doc.data()?['name'] as String?) ?? 'Group';
+                final name = (doc.data()?['name'] as String?) ?? 'Group';
                 return ListTile(
                   leading: const CircleAvatar(
                     backgroundColor: Color(0xFFE6DAFF),
-                    child: Icon(Icons.group_outlined,
-                        color: Color(0xFF8C6CFF)),
+                    child: Icon(Icons.group_outlined, color: Color(0xFF8C6CFF)),
                   ),
                   title: Text(name),
                   onTap: () {
@@ -1933,14 +1950,12 @@ class _HomePageState extends State<HomePage> {
             ? 'there'
             : displayName.trim().split(' ').first;
 
-        final email =
-            (data?['email'] as String?) ?? widget.session.email;
+        final email = (data?['email'] as String?) ?? widget.session.email;
         final photoUrl =
             (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
-        final userGroups = ((data?['groups'] as List?)
-                ?.map((e) => e.toString())
-                .toList()) ??
-            <String>[];
+        final userGroups =
+            ((data?['groups'] as List?)?.map((e) => e.toString()).toList()) ??
+                <String>[];
 
         final notifQuery = FirebaseFirestore.instance
             .collection('notifications')
@@ -1964,15 +1979,17 @@ class _HomePageState extends State<HomePage> {
                           backgroundColor: const Color(0xFFB388FF),
                           child: ClipOval(
                             child: (photoUrl != null && photoUrl.isNotEmpty)
-                                ? Image.network(
-                                    photoUrl,
-                                    fit: BoxFit.cover,
-                                    errorBuilder:
-                                        (context, error, stackTrace) =>
-                                            const Icon(
-                                      Icons.person,
-                                      size: 28,
-                                      color: Colors.white,
+                                ? SizedBox.expand(
+                                    child: Image.network(
+                                      photoUrl,
+                                      fit: BoxFit.cover,
+                                      errorBuilder:
+                                          (context, error, stackTrace) =>
+                                              const Icon(
+                                        Icons.person,
+                                        size: 28,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                   )
                                 : const Icon(
@@ -2086,8 +2103,7 @@ class _HomePageState extends State<HomePage> {
                           children: [
                             const SizedBox(height: 28),
                             Row(
-                              mainAxisAlignment:
-                                  MainAxisAlignment.spaceBetween,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 const Text(
                                   'Recent Activity',
@@ -2201,8 +2217,7 @@ class _HomePageState extends State<HomePage> {
                         builder: (context, postsSnap) {
                           final posts = (postsSnap.data?.docs ?? [])
                               .where((d) =>
-                                  d.data()['userId'] !=
-                                  widget.session.userId)
+                                  d.data()['userId'] != widget.session.userId)
                               .toList();
                           if (posts.isEmpty) {
                             return const SizedBox.shrink();
@@ -2221,8 +2236,8 @@ class _HomePageState extends State<HomePage> {
                               const SizedBox(height: 8),
                               ...posts.map(
                                 (doc) => _RecentPostCard(
-                                doc: doc,
-                                session: widget.session,
+                                  doc: doc,
+                                  session: widget.session,
                                 ),
                               ),
                             ],
@@ -2406,9 +2421,7 @@ class _NotificationTile extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: read
-              ? Colors.white.withOpacity(0.6)
-              : const Color(0xFFECE4FF),
+          color: read ? Colors.white.withOpacity(0.6) : const Color(0xFFECE4FF),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: const Color(0xFFE6DAFF)),
         ),
@@ -2435,8 +2448,8 @@ class _NotificationTile extends StatelessWidget {
                   if (createdAt != null)
                     Text(
                       _relativeTime(createdAt.toDate()),
-                      style: TextStyle(
-                          fontSize: 12, color: Colors.grey.shade600),
+                      style:
+                          TextStyle(fontSize: 12, color: Colors.grey.shade600),
                     ),
                 ],
               ),
@@ -2506,16 +2519,11 @@ class _RecentPostCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
             child: Row(
               children: [
-                CircleAvatar(
+                _UserAvatar(
+                  userId: postOwnerId,
+                  fallbackUrl: userPhotoUrl,
                   radius: 18,
-                  backgroundColor: const Color(0xFFB388FF),
-                  backgroundImage: userPhotoUrl.isNotEmpty
-                      ? NetworkImage(userPhotoUrl)
-                      : null,
-                  child: userPhotoUrl.isEmpty
-                      ? const Icon(Icons.person,
-                          size: 18, color: Colors.white)
-                      : null,
+                  iconSize: 18,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -2552,8 +2560,7 @@ class _RecentPostCard extends StatelessWidget {
           ),
           if (imageUrl.isNotEmpty)
             ClipRRect(
-              borderRadius:
-                  const BorderRadius.vertical(bottom: Radius.zero),
+              borderRadius: const BorderRadius.vertical(bottom: Radius.zero),
               child: Image.network(
                 imageUrl,
                 width: double.infinity,
@@ -2579,9 +2586,9 @@ class _RecentPostCard extends StatelessWidget {
                   onPressed: isOwnPost
                       ? null
                       : () => toggleLikeOnPost(
-                    postId: postId,
-                    currentUserId: session.userId,
-                  ),
+                            postId: postId,
+                            currentUserId: session.userId,
+                          ),
                   icon: Icon(
                     isLiked ? Icons.favorite : Icons.favorite_border,
                     color: isLiked ? Colors.redAccent : Colors.grey.shade700,
@@ -2607,6 +2614,67 @@ class _RecentPostCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _UserAvatar extends StatelessWidget {
+  final String userId;
+  final String fallbackUrl;
+  final double radius;
+  final double iconSize;
+
+  const _UserAvatar({
+    required this.userId,
+    required this.fallbackUrl,
+    this.radius = 18,
+    this.iconSize = 18,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (userId.trim().isEmpty) {
+      return _buildAvatar(fallbackUrl);
+    }
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final profilePicture =
+            (snapshot.data?.data()?['profilePicture'] as String?) ?? '';
+        final effectiveUrl =
+            profilePicture.trim().isNotEmpty ? profilePicture : fallbackUrl;
+        return _buildAvatar(effectiveUrl);
+      },
+    );
+  }
+
+  Widget _buildAvatar(String photoUrl) {
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: const Color(0xFFB388FF),
+      child: ClipOval(
+        child: photoUrl.isNotEmpty
+            ? SizedBox.expand(
+                child: Image.network(
+                  photoUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) => Icon(
+                    Icons.person,
+                    size: iconSize,
+                    color: Colors.white,
+                  ),
+                ),
+              )
+            : Icon(
+                Icons.person,
+                size: iconSize,
+                color: Colors.white,
+              ),
       ),
     );
   }
@@ -2847,9 +2915,8 @@ class GroupsPage extends StatefulWidget {
                     joiningUserId: session.userId,
                     joiningUserName: joinerName,
                     groupId: groupDoc.id,
-                    groupName:
-                        (groupDoc.data()['name'] as String?)?.trim() ??
-                            'a group',
+                    groupName: (groupDoc.data()['name'] as String?)?.trim() ??
+                        'a group',
                     existingMemberIds: existingMemberIds,
                   ),
                 );
@@ -2911,7 +2978,6 @@ class GroupsPage extends StatefulWidget {
       ),
     );
   }
-
 }
 
 class _GroupsPageState extends State<GroupsPage> {
@@ -2921,8 +2987,9 @@ class _GroupsPageState extends State<GroupsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(widget.session.userId);
+    final userDoc = FirebaseFirestore.instance
+        .collection('users')
+        .doc(widget.session.userId);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDoc.snapshots(),
@@ -2953,8 +3020,8 @@ class _GroupsPageState extends State<GroupsPage> {
           if (removedGroupIds.isNotEmpty) {
             final recentlyHandledInGroupDetail =
                 _lastGroupAccessLossPopupAt != null &&
-                DateTime.now().difference(_lastGroupAccessLossPopupAt!) <
-                    const Duration(seconds: 3);
+                    DateTime.now().difference(_lastGroupAccessLossPopupAt!) <
+                        const Duration(seconds: 3);
             if (recentlyHandledInGroupDetail) {
               _lastGroupAccessLossPopupAt = null;
             } else {
@@ -3005,7 +3072,8 @@ class _GroupsPageState extends State<GroupsPage> {
                 await showDialog<void>(
                   context: context,
                   builder: (context) => AlertDialog(
-                    title: Text(wasBanned ? 'You were banned' : 'You were removed'),
+                    title: Text(
+                        wasBanned ? 'You were banned' : 'You were removed'),
                     content: Text(
                       wasBanned
                           ? 'You have been banned from $groupName.'
@@ -3221,11 +3289,12 @@ class _GroupsPageState extends State<GroupsPage> {
                                 if (groupSnapshot.hasData &&
                                     groupSnapshot.data!.data() != null) {
                                   final groupData = groupSnapshot.data!.data()!;
-                                  title =
-                                      (groupData['name'] as String?)?.trim().isNotEmpty ==
-                                              true
-                                          ? (groupData['name'] as String).trim()
-                                          : 'Unnamed Group';
+                                  title = (groupData['name'] as String?)
+                                              ?.trim()
+                                              .isNotEmpty ==
+                                          true
+                                      ? (groupData['name'] as String).trim()
+                                      : 'Unnamed Group';
 
                                   final inviteCode =
                                       groupData['inviteCode'] as String?;
@@ -3233,7 +3302,6 @@ class _GroupsPageState extends State<GroupsPage> {
                                           inviteCode.trim().isNotEmpty
                                       ? 'Code: $inviteCode'
                                       : groupId;
-
                                 }
 
                                 // return Card(
@@ -3390,10 +3458,9 @@ class GroupDetailPage extends StatefulWidget {
           .doc(groupId)
           .get();
       final groupData = groupSnap.data();
-      groupName =
-          (groupData?['name'] as String?)?.trim().isNotEmpty == true
-              ? groupData!['name'] as String
-              : groupName;
+      groupName = (groupData?['name'] as String?)?.trim().isNotEmpty == true
+          ? groupData!['name'] as String
+          : groupName;
       final createdBy = (groupData?['createdBy'] as String?) ?? '';
 
       if (createdBy.trim().isNotEmpty && createdBy == session.userId) {
@@ -3463,8 +3530,7 @@ class GroupDetailPage extends StatefulWidget {
               .collection('users')
               .where('groups', arrayContains: groupId)
               .get();
-          final remainingIds =
-              remainingSnap.docs.map((d) => d.id).toList();
+          final remainingIds = remainingSnap.docs.map((d) => d.id).toList();
           await NotificationService.instance.writeMemberLeftNotifications(
             leavingUserId: session.userId,
             leavingUserName: leaverName,
@@ -3493,6 +3559,14 @@ class GroupDetailPage extends StatefulWidget {
   Widget buildPage(BuildContext context) {
     final groupDoc =
         FirebaseFirestore.instance.collection('groups').doc(groupId);
+    final todayKey = _promptDateKey(DateTime.now());
+    final todayPostStream = FirebaseFirestore.instance
+        .collection('posts')
+        .where('groupId', isEqualTo: groupId)
+        .where('userId', isEqualTo: session.userId)
+        .where('promptDate', isEqualTo: todayKey)
+        .limit(1)
+        .snapshots();
 
     final membersStream = FirebaseFirestore.instance
         .collection('users')
@@ -3527,592 +3601,636 @@ class GroupDetailPage extends StatefulWidget {
         }
 
         final groupData = groupSnapshot.data!.data()!;
-        final groupName = (groupData['name'] as String?)?.trim().isNotEmpty == true
-            ? (groupData['name'] as String).trim()
-            : 'Unnamed Group';
+        final groupName =
+            (groupData['name'] as String?)?.trim().isNotEmpty == true
+                ? (groupData['name'] as String).trim()
+                : 'Unnamed Group';
         final inviteCode = (groupData['inviteCode'] as String?) ?? 'No code';
         final createdBy = (groupData['createdBy'] as String?) ?? '';
-        final isLeader = createdBy.trim().isNotEmpty && createdBy == session.userId;
+        final isLeader =
+            createdBy.trim().isNotEmpty && createdBy == session.userId;
         final bannedUserIdsRaw = groupData['bannedUserIds'];
         final bannedUserIds = bannedUserIdsRaw is Iterable
             ? bannedUserIdsRaw.map((e) => e.toString()).toSet()
             : <String>{};
 
-        return Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            title: Text(
-              groupName,
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF1D123D),
-              ),
-            ),
-          ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => CreatePostPage(
-                    groupId: groupId,
-                    groupName: groupName,
-                    session: session,
-                  ),
-                ),
-              );
-            },
-            backgroundColor: const Color(0xFF8C6CFF),
-            foregroundColor: Colors.white,
-            icon: const Icon(Icons.add_a_photo_outlined),
-            label: const Text('Post Today'),
-          ),
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
-                    gradient: const LinearGradient(
-                      colors: [
-                        Color(0xFFB57CFF),
-                        Color(0xFF8C6CFF),
-                        Color(0xFFF38EFF),
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        groupName,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Invite code: $inviteCode',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                        future: createdBy.trim().isEmpty
-                            ? null
-                            : FirebaseFirestore.instance
-                                .collection('users')
-                                .doc(createdBy)
-                                .get(),
-                        builder: (context, creatorSnapshot) {
-                          String creatorName = 'Unknown';
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: todayPostStream,
+          builder: (context, todayPostSnapshot) {
+            final hasPostedToday =
+                (todayPostSnapshot.data?.docs.isNotEmpty ?? false);
 
-                          final data = creatorSnapshot.data?.data();
-                          final firstName =
-                              (data?['firstName'] as String?)?.trim() ?? '';
-                          final lastName =
-                              (data?['lastName'] as String?)?.trim() ?? '';
-                          final combined =
-                              [firstName, lastName].where((s) => s.isNotEmpty).join(' ');
-
-                          if (combined.isNotEmpty) {
-                            creatorName = combined;
-                          }
-
-                          if (creatorSnapshot.connectionState ==
-                                  ConnectionState.waiting &&
-                              createdBy.trim().isNotEmpty) {
-                            creatorName = 'Loading...';
-                          }
-
-                          return Text(
-                            'Owned by: $creatorName',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        height: 44,
-                        child: ElevatedButton.icon(
-                          onPressed: () async {
-                            await Clipboard.setData(
-                              ClipboardData(text: inviteCode),
-                            );
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Invite code copied'),
-                                ),
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.copy),
-                          label: const Text('Copy Invite Code'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: const Color(0xFF8C6CFF),
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(22),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => GroupFeedPage(
-                                  groupId: groupId,
-                                  groupName: groupName,
-                                  session: session,
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.dynamic_feed_outlined),
-                          label: const Text(
-                            'View Group Feed',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: const Color(0xFF8C6CFF),
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(22),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 24),
-
-                const Text(
-                  'Members',
-                  style: TextStyle(
-                    fontSize: 20,
+            return Scaffold(
+              backgroundColor: Colors.transparent,
+              appBar: AppBar(
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                title: Text(
+                  groupName,
+                  style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF1D123D),
                   ),
                 ),
-                const SizedBox(height: 12),
-
-                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: membersStream,
-                  builder: (context, membersSnapshot) {
-                    if (membersSnapshot.connectionState ==
-                        ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-
-                    if (membersSnapshot.hasError) {
-                      return const Text('Could not load members.');
-                    }
-
-                    final memberDocs = membersSnapshot.data?.docs ?? [];
-
-                    if (memberDocs.isEmpty) {
-                      return Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: const Text('No members found.'),
-                      );
-                    }
-
-                    return Container(
+              ),
+              floatingActionButton: hasPostedToday
+                  ? null
+                  : FloatingActionButton.extended(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => CreatePostPage(
+                              groupId: groupId,
+                              groupName: groupName,
+                              session: session,
+                            ),
+                          ),
+                        );
+                      },
+                      backgroundColor: const Color(0xFF8C6CFF),
+                      foregroundColor: Colors.white,
+                      icon: const Icon(Icons.add_a_photo_outlined),
+                      label: const Text('Post Today'),
+                    ),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
-                        color: Colors.white,
                         borderRadius: BorderRadius.circular(24),
+                        gradient: const LinearGradient(
+                          colors: [
+                            Color(0xFFB57CFF),
+                            Color(0xFF8C6CFF),
+                            Color(0xFFF38EFF),
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${memberDocs.length} member${memberDocs.length == 1 ? '' : 's'}',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey.shade700,
-                              fontWeight: FontWeight.w600,
+                            groupName,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          ...memberDocs.map((memberDoc) {
-                            final memberData = memberDoc.data();
-                            final firstName =
-                                (memberData['firstName'] as String?) ?? '';
-                            final lastName =
-                                (memberData['lastName'] as String?) ?? '';
-                            final email =
-                                (memberData['email'] as String?) ?? '';
-                            final profilePicture =
-                                (memberData['profilePicture'] as String?) ?? '';
-                            final memberId = memberDoc.id;
-                            final isMemberLeader =
-                                createdBy.trim().isNotEmpty && memberId == createdBy;
+                          const SizedBox(height: 8),
+                          Text(
+                            'Invite code: $inviteCode',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                            future: createdBy.trim().isEmpty
+                                ? null
+                                : FirebaseFirestore.instance
+                                    .collection('users')
+                                    .doc(createdBy)
+                                    .get(),
+                            builder: (context, creatorSnapshot) {
+                              String creatorName = 'Unknown';
 
-                            final fullName = [firstName, lastName]
-                                .where((part) => part.trim().isNotEmpty)
-                                .join(' ')
-                                .trim();
-
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Row(
-                                children: [
-                                  CircleAvatar(
-                                    radius: 22,
-                                    backgroundColor:
-                                        const Color(0xFFB388FF),
-                                    backgroundImage: profilePicture.isNotEmpty
-                                        ? NetworkImage(profilePicture)
-                                        : null,
-                                    child: profilePicture.isEmpty
-                                        ? const Icon(
-                                            Icons.person,
-                                            color: Colors.white,
-                                          )
-                                        : null,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          fullName.isNotEmpty
-                                              ? fullName
-                                              : 'Unnamed User',
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        Text(
-                                          email,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: Colors.grey.shade700,
-                                          ),
-                                        ),
-                                        if (isMemberLeader) ...[
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'Leader',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: Colors.grey.shade700,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  if (isLeader &&
-                                      memberId != session.userId &&
-                                      memberId != createdBy)
-                                    PopupMenuButton<String>(
-                                      tooltip: 'Member actions',
-                                      onSelected: (action) async {
-                                        if (action == 'remove') {
-                                          final confirmed = await _confirmAction(
-                                            context,
-                                            title: 'Remove member?',
-                                            message:
-                                                'This will remove the member from the group. They can re-join later with the invite code.',
-                                            confirmLabel: 'Remove',
-                                          );
-                                          if (!confirmed) return;
-                                          await FirebaseFirestore.instance
-                                              .collection('users')
-                                              .doc(memberId)
-                                              .set({
-                                            'groups':
-                                                FieldValue.arrayRemove([groupId]),
-                                          }, SetOptions(merge: true));
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                              const SnackBar(
-                                                content: Text('Member removed'),
-                                              ),
-                                            );
-                                          }
-                                        }
-
-                                        if (action == 'ban') {
-                                          final confirmed = await _confirmAction(
-                                            context,
-                                            title: 'Ban member?',
-                                            message:
-                                                'This will remove them from the group and prevent them from joining again until you unban them.',
-                                            confirmLabel: 'Ban',
-                                          );
-                                          if (!confirmed) return;
-                                          final batch = FirebaseFirestore.instance
-                                              .batch();
-                                          final groupRef = FirebaseFirestore
-                                              .instance
-                                              .collection('groups')
-                                              .doc(groupId);
-                                          final userRef = FirebaseFirestore.instance
-                                              .collection('users')
-                                              .doc(memberId);
-                                          batch.set(
-                                            groupRef,
-                                            {
-                                              'bannedUserIds': FieldValue
-                                                  .arrayUnion([memberId]),
-                                            },
-                                            SetOptions(merge: true),
-                                          );
-                                          batch.set(
-                                            userRef,
-                                            {
-                                              'groups': FieldValue.arrayRemove(
-                                                [groupId],
-                                              ),
-                                            },
-                                            SetOptions(merge: true),
-                                          );
-                                          await batch.commit();
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                              const SnackBar(
-                                                content: Text('Member banned'),
-                                              ),
-                                            );
-                                          }
-                                        }
-
-                                        if (action == 'transfer') {
-                                          final confirmed = await _confirmAction(
-                                            context,
-                                            title: 'Transfer ownership?',
-                                            message:
-                                                'This will make this member the new group leader. You will lose leader permissions immediately.',
-                                            confirmLabel: 'Transfer',
-                                          );
-                                          if (!confirmed) return;
-
-                                          await FirebaseFirestore.instance
-                                              .collection('groups')
-                                              .doc(groupId)
-                                              .set(
-                                            {'createdBy': memberId},
-                                            SetOptions(merge: true),
-                                          );
-
-                                          // Notify the new leader
-                                          unawaited(() async {
-                                            try {
-                                              final fromName =
-                                                  await _resolveDisplayName(
-                                                      session);
-                                              await NotificationService.instance
-                                                  .writeLeadershipTransferNotification(
-                                                newLeaderUserId: memberId,
-                                                fromUserId: session.userId,
-                                                fromName: fromName,
-                                                groupId: groupId,
-                                                groupName: groupName,
-                                              );
-                                            } catch (_) {}
-                                          }());
-
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Ownership transferred',
-                                                ),
-                                              ),
-                                            );
-                                          }
-                                        }
-                                      },
-                                      itemBuilder: (context) => const [
-                                        PopupMenuItem(
-                                          value: 'remove',
-                                          child: Text('Remove from group'),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'ban',
-                                          child: Text('Ban from group'),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'transfer',
-                                          child: Text('Transfer ownership'),
-                                        ),
-                                      ],
-                                    ),
-                                ],
-                              ),
-                            );
-                          }),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-
-                if (isLeader && bannedUserIds.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Banned',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1D123D),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: bannedUserIds.map((bannedUserId) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: FutureBuilder<
-                              DocumentSnapshot<Map<String, dynamic>>>(
-                            future: FirebaseFirestore.instance
-                                .collection('users')
-                                .doc(bannedUserId)
-                                .get(),
-                            builder: (context, bannedSnapshot) {
-                              final data = bannedSnapshot.data?.data();
+                              final data = creatorSnapshot.data?.data();
                               final firstName =
                                   (data?['firstName'] as String?)?.trim() ?? '';
                               final lastName =
                                   (data?['lastName'] as String?)?.trim() ?? '';
                               final combined = [firstName, lastName]
                                   .where((s) => s.isNotEmpty)
-                                  .join(' ')
-                                  .trim();
-                              final label = combined.isNotEmpty
-                                  ? combined
-                                  : (data?['email'] as String?)?.trim().isNotEmpty ==
-                                          true
-                                      ? (data?['email'] as String).trim()
-                                      : bannedUserId;
+                                  .join(' ');
 
-                              return Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      label,
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  TextButton(
-                                    onPressed: () async {
-                                      await FirebaseFirestore.instance
-                                          .collection('groups')
-                                          .doc(groupId)
-                                          .set({
-                                        'bannedUserIds':
-                                            FieldValue.arrayRemove([bannedUserId]),
-                                      }, SetOptions(merge: true));
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          const SnackBar(
-                                            content: Text('Member unbanned'),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                    child: const Text('Unban'),
-                                  ),
-                                ],
+                              if (combined.isNotEmpty) {
+                                creatorName = combined;
+                              }
+
+                              if (creatorSnapshot.connectionState ==
+                                      ConnectionState.waiting &&
+                                  createdBy.trim().isNotEmpty) {
+                                creatorName = 'Loading...';
+                              }
+
+                              return Text(
+                                'Owned by: $creatorName',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                ),
                               );
                             },
                           ),
-                        );
-                      }).toList(),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            height: 44,
+                            child: ElevatedButton.icon(
+                              onPressed: () async {
+                                await Clipboard.setData(
+                                  ClipboardData(text: inviteCode),
+                                );
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Invite code copied'),
+                                    ),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.copy),
+                              label: const Text('Copy Invite Code'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: const Color(0xFF8C6CFF),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(22),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => GroupFeedPage(
+                                      groupId: groupId,
+                                      groupName: groupName,
+                                      session: session,
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.dynamic_feed_outlined),
+                              label: const Text(
+                                'View Group Feed',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: const Color(0xFF8C6CFF),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(22),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-
-                const SizedBox(height: 24),
-
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _leaveGroup(context, groupId),
-                    icon: const Icon(Icons.logout),
-                    label: const Text(
-                      'Leave group',
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Members',
                       style: TextStyle(
-                        fontSize: 16,
+                        fontSize: 20,
                         fontWeight: FontWeight.w700,
+                        color: Color(0xFF1D123D),
                       ),
                     ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFE57373),
-                      side: const BorderSide(
-                        color: Color(0xFFE57373),
-                        width: 1.4,
+                    const SizedBox(height: 12),
+                    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                      stream: membersStream,
+                      builder: (context, membersSnapshot) {
+                        if (membersSnapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        }
+
+                        if (membersSnapshot.hasError) {
+                          return const Text('Could not load members.');
+                        }
+
+                        final memberDocs = membersSnapshot.data?.docs ?? [];
+
+                        if (memberDocs.isEmpty) {
+                          return Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            child: const Text('No members found.'),
+                          );
+                        }
+
+                        return Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${memberDocs.length} member${memberDocs.length == 1 ? '' : 's'}',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              ...memberDocs.map((memberDoc) {
+                                final memberData = memberDoc.data();
+                                final firstName =
+                                    (memberData['firstName'] as String?) ?? '';
+                                final lastName =
+                                    (memberData['lastName'] as String?) ?? '';
+                                final email =
+                                    (memberData['email'] as String?) ?? '';
+                                final profilePicture =
+                                    (memberData['profilePicture'] as String?) ??
+                                        '';
+                                final memberId = memberDoc.id;
+                                final isMemberLeader =
+                                    createdBy.trim().isNotEmpty &&
+                                        memberId == createdBy;
+
+                                final fullName = [firstName, lastName]
+                                    .where((part) => part.trim().isNotEmpty)
+                                    .join(' ')
+                                    .trim();
+
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 22,
+                                        backgroundColor:
+                                            const Color(0xFFB388FF),
+                                        child: ClipOval(
+                                          child: profilePicture.isNotEmpty
+                                              ? SizedBox.expand(
+                                                  child: Image.network(
+                                                    profilePicture,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder: (context,
+                                                            error,
+                                                            stackTrace) =>
+                                                        const Icon(
+                                                      Icons.person,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                )
+                                              : const Icon(
+                                                  Icons.person,
+                                                  color: Colors.white,
+                                                ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              fullName.isNotEmpty
+                                                  ? fullName
+                                                  : 'Unnamed User',
+                                              style: const TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            Text(
+                                              email,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                color: Colors.grey.shade700,
+                                              ),
+                                            ),
+                                            if (isMemberLeader) ...[
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                'Leader',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.grey.shade700,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      if (isLeader &&
+                                          memberId != session.userId &&
+                                          memberId != createdBy)
+                                        PopupMenuButton<String>(
+                                          tooltip: 'Member actions',
+                                          onSelected: (action) async {
+                                            if (action == 'remove') {
+                                              final confirmed =
+                                                  await _confirmAction(
+                                                context,
+                                                title: 'Remove member?',
+                                                message:
+                                                    'This will remove the member from the group. They can re-join later with the invite code.',
+                                                confirmLabel: 'Remove',
+                                              );
+                                              if (!confirmed) return;
+                                              await FirebaseFirestore.instance
+                                                  .collection('users')
+                                                  .doc(memberId)
+                                                  .set({
+                                                'groups':
+                                                    FieldValue.arrayRemove(
+                                                        [groupId]),
+                                              }, SetOptions(merge: true));
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                    content:
+                                                        Text('Member removed'),
+                                                  ),
+                                                );
+                                              }
+                                            }
+
+                                            if (action == 'ban') {
+                                              final confirmed =
+                                                  await _confirmAction(
+                                                context,
+                                                title: 'Ban member?',
+                                                message:
+                                                    'This will remove them from the group and prevent them from joining again until you unban them.',
+                                                confirmLabel: 'Ban',
+                                              );
+                                              if (!confirmed) return;
+                                              final batch = FirebaseFirestore
+                                                  .instance
+                                                  .batch();
+                                              final groupRef = FirebaseFirestore
+                                                  .instance
+                                                  .collection('groups')
+                                                  .doc(groupId);
+                                              final userRef = FirebaseFirestore
+                                                  .instance
+                                                  .collection('users')
+                                                  .doc(memberId);
+                                              batch.set(
+                                                groupRef,
+                                                {
+                                                  'bannedUserIds':
+                                                      FieldValue.arrayUnion(
+                                                          [memberId]),
+                                                },
+                                                SetOptions(merge: true),
+                                              );
+                                              batch.set(
+                                                userRef,
+                                                {
+                                                  'groups':
+                                                      FieldValue.arrayRemove(
+                                                    [groupId],
+                                                  ),
+                                                },
+                                                SetOptions(merge: true),
+                                              );
+                                              await batch.commit();
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                    content:
+                                                        Text('Member banned'),
+                                                  ),
+                                                );
+                                              }
+                                            }
+
+                                            if (action == 'transfer') {
+                                              final confirmed =
+                                                  await _confirmAction(
+                                                context,
+                                                title: 'Transfer ownership?',
+                                                message:
+                                                    'This will make this member the new group leader. You will lose leader permissions immediately.',
+                                                confirmLabel: 'Transfer',
+                                              );
+                                              if (!confirmed) return;
+
+                                              await FirebaseFirestore.instance
+                                                  .collection('groups')
+                                                  .doc(groupId)
+                                                  .set(
+                                                {'createdBy': memberId},
+                                                SetOptions(merge: true),
+                                              );
+
+                                              // Notify the new leader
+                                              unawaited(() async {
+                                                try {
+                                                  final fromName =
+                                                      await _resolveDisplayName(
+                                                          session);
+                                                  await NotificationService
+                                                      .instance
+                                                      .writeLeadershipTransferNotification(
+                                                    newLeaderUserId: memberId,
+                                                    fromUserId: session.userId,
+                                                    fromName: fromName,
+                                                    groupId: groupId,
+                                                    groupName: groupName,
+                                                  );
+                                                } catch (_) {}
+                                              }());
+
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'Ownership transferred',
+                                                    ),
+                                                  ),
+                                                );
+                                              }
+                                            }
+                                          },
+                                          itemBuilder: (context) => const [
+                                            PopupMenuItem(
+                                              value: 'remove',
+                                              child: Text('Remove from group'),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'ban',
+                                              child: Text('Ban from group'),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'transfer',
+                                              child: Text('Transfer ownership'),
+                                            ),
+                                          ],
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                    if (isLeader && bannedUserIds.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Banned',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1D123D),
+                        ),
                       ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(26),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: bannedUserIds.map((bannedUserId) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: FutureBuilder<
+                                  DocumentSnapshot<Map<String, dynamic>>>(
+                                future: FirebaseFirestore.instance
+                                    .collection('users')
+                                    .doc(bannedUserId)
+                                    .get(),
+                                builder: (context, bannedSnapshot) {
+                                  final data = bannedSnapshot.data?.data();
+                                  final firstName =
+                                      (data?['firstName'] as String?)?.trim() ??
+                                          '';
+                                  final lastName =
+                                      (data?['lastName'] as String?)?.trim() ??
+                                          '';
+                                  final combined = [firstName, lastName]
+                                      .where((s) => s.isNotEmpty)
+                                      .join(' ')
+                                      .trim();
+                                  final label = combined.isNotEmpty
+                                      ? combined
+                                      : (data?['email'] as String?)
+                                                  ?.trim()
+                                                  .isNotEmpty ==
+                                              true
+                                          ? (data?['email'] as String).trim()
+                                          : bannedUserId;
+
+                                  return Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          label,
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () async {
+                                          await FirebaseFirestore.instance
+                                              .collection('groups')
+                                              .doc(groupId)
+                                              .set({
+                                            'bannedUserIds':
+                                                FieldValue.arrayRemove(
+                                                    [bannedUserId]),
+                                          }, SetOptions(merge: true));
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content:
+                                                    Text('Member unbanned'),
+                                              ),
+                                            );
+                                          }
+                                        },
+                                        child: const Text('Unban'),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _leaveGroup(context, groupId),
+                        icon: const Icon(Icons.logout),
+                        label: const Text(
+                          'Leave group',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFE57373),
+                          side: const BorderSide(
+                            color: Color(0xFFE57373),
+                            width: 1.4,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(26),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
+  }
+
+  String _promptDateKey(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
   }
 }
 
@@ -4120,14 +4238,15 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   bool _handledAccessLoss = false;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _groupSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+  Timer? _midnightRefreshTimer;
 
   @override
   void initState() {
     super.initState();
+    _scheduleMidnightRefresh();
 
-    final groupDoc = FirebaseFirestore.instance
-        .collection('groups')
-        .doc(widget.groupId);
+    final groupDoc =
+        FirebaseFirestore.instance.collection('groups').doc(widget.groupId);
     final userDoc = FirebaseFirestore.instance
         .collection('users')
         .doc(widget.session.userId);
@@ -4174,6 +4293,19 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
     });
   }
 
+  void _scheduleMidnightRefresh() {
+    _midnightRefreshTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1);
+    final wait = nextMidnight.difference(now);
+
+    _midnightRefreshTimer = Timer(wait, () {
+      if (!mounted) return;
+      setState(() {});
+      _scheduleMidnightRefresh();
+    });
+  }
+
   Future<void> _showAccessLostDialog({
     required String title,
     required String message,
@@ -4205,6 +4337,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   void dispose() {
     _groupSub?.cancel();
     _userSub?.cancel();
+    _midnightRefreshTimer?.cancel();
     super.dispose();
   }
 
@@ -4310,320 +4443,305 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
         ),
       ),
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: feedStream,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+        stream: feedStream,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
 
-                if (snapshot.hasError) {
-                  return const Center(
-                    child: Text('Could not load the group feed.'),
-                  );
-                }
+          if (snapshot.hasError) {
+            return const Center(
+              child: Text('Could not load the group feed.'),
+            );
+          }
 
-                final docs = snapshot.data?.docs ?? [];
+          final docs = snapshot.data?.docs ?? [];
 
-                if (docs.isEmpty) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'No posts found for this group yet.',
-                        textAlign: TextAlign.center,
+          if (docs.isEmpty) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'No posts found for this group yet.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+
+          _scrollToBottom();
+
+          // Firestore index uses DESC; reverse here so oldest→newest
+          // final orderedDocs = docs.reversed.toList();
+          final orderedDocs = docs.toList();
+
+          final groupedPosts =
+              <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+          final orderedDays = <String>[];
+
+          for (final doc in orderedDocs) {
+            final data = doc.data();
+            final timestamp = data['createdAt'] as Timestamp?;
+            if (timestamp == null) continue;
+
+            final date = timestamp.toDate();
+            final dayKey = '${date.year}-${date.month}-${date.day}';
+
+            if (!groupedPosts.containsKey(dayKey)) {
+              groupedPosts[dayKey] = [];
+              orderedDays.add(dayKey);
+            }
+
+            groupedPosts[dayKey]!.add(doc);
+          }
+
+          return ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            itemCount: orderedDays.length,
+            itemBuilder: (context, index) {
+              final dayKey = orderedDays[index];
+              final dayPosts = groupedPosts[dayKey]!;
+              final firstTimestamp =
+                  dayPosts.first.data()['createdAt'] as Timestamp;
+              final dayDate = firstTimestamp.toDate();
+
+              final dayPrompt =
+                  dayPosts.first.data()['prompt'] as String? ?? '';
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 20),
+                  //  day header
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFB57CFF), Color(0xFF8C6CFF)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
                       ),
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                  );
-                }
-
-                _scrollToBottom();
-
-                // Firestore index uses DESC; reverse here so oldest→newest
-                // final orderedDocs = docs.reversed.toList();
-                final orderedDocs = docs.toList();
-
-                final groupedPosts = <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
-                final orderedDays = <String>[];
-
-                for (final doc in orderedDocs) {
-                  final data = doc.data();
-                  final timestamp = data['createdAt'] as Timestamp?;
-                  if (timestamp == null) continue;
-
-                  final date = timestamp.toDate();
-                  final dayKey = '${date.year}-${date.month}-${date.day}';
-
-                  if (!groupedPosts.containsKey(dayKey)) {
-                    groupedPosts[dayKey] = [];
-                    orderedDays.add(dayKey);
-                  }
-
-                  groupedPosts[dayKey]!.add(doc);
-                }
-
-                return ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                  itemCount: orderedDays.length,
-                  itemBuilder: (context, index) {
-                    final dayKey = orderedDays[index];
-                    final dayPosts = groupedPosts[dayKey]!;
-                    final firstTimestamp =
-                        dayPosts.first.data()['createdAt'] as Timestamp;
-                    final dayDate = firstTimestamp.toDate();
-
-                    final dayPrompt =
-                        dayPosts.first.data()['prompt'] as String? ?? '';
-
-                    return Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const SizedBox(height: 20),
-                        //  day header
-                        Container(
-                          width: double.infinity,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 14),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFFB57CFF), Color(0xFF8C6CFF)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _formatDayHeader(dayDate),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white70,
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                              if (dayPrompt.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  dayPrompt,
-                                  style: const TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ],
-                            ],
+                        Text(
+                          _formatDayHeader(dayDate),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white70,
+                            letterSpacing: 0.5,
                           ),
                         ),
-                        // individual post rendering
-                        ...dayPosts.map((postDoc) {
-                          final post = postDoc.data();
-                          final postId = postDoc.id;
-                          final postUserId =
-                              (post['userId'] as String?) ?? '';
-                          final userName =
-                              (post['userName'] as String?) ?? 'Unknown user';
-                          final userPhotoUrl =
-                              (post['userPhotoUrl'] as String?) ?? '';
-                          final caption = (post['caption'] as String?) ?? '';
-                          final imageUrl = (post['imageUrl'] as String?) ?? '';
-                          final timestamp = post['createdAt'] as Timestamp?;
-                          final postedAt = timestamp?.toDate();
-                          final isOwn = postUserId == widget.session.userId;
-                          final postOwnerId = post['userId'] as String? ?? '';
-                          final likeCount = (post['likeCount'] as int?) ?? 0;
-                          final likedBy = List<String>.from((post['likedBy'] as List?) ?? []);
-                          final isLiked = likedBy.contains(widget.session.userId);
-                          final isOwnPost = postOwnerId == widget.session.userId;
-
-
-                          return Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 12),
-                            decoration: BoxDecoration(
+                        if (dayPrompt.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            dayPrompt,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
                               color: Colors.white,
-                              borderRadius: BorderRadius.circular(24),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  // individual post rendering
+                  ...dayPosts.map((postDoc) {
+                    final post = postDoc.data();
+                    final postId = postDoc.id;
+                    final postUserId = (post['userId'] as String?) ?? '';
+                    final userName =
+                        (post['userName'] as String?) ?? 'Unknown user';
+                    final userPhotoUrl =
+                        (post['userPhotoUrl'] as String?) ?? '';
+                    final caption = (post['caption'] as String?) ?? '';
+                    final imageUrl = (post['imageUrl'] as String?) ?? '';
+                    final timestamp = post['createdAt'] as Timestamp?;
+                    final postedAt = timestamp?.toDate();
+                    final isOwn = postUserId == widget.session.userId;
+                    final postOwnerId = post['userId'] as String? ?? '';
+                    final likeCount = (post['likeCount'] as int?) ?? 0;
+                    final likedBy =
+                        List<String>.from((post['likedBy'] as List?) ?? []);
+                    final isLiked = likedBy.contains(widget.session.userId);
+                    final isOwnPost = postOwnerId == widget.session.userId;
+
+                    return Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+                            child: Row(
                               children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      16, 14, 8, 10),
-                                  child: Row(
+                                _UserAvatar(
+                                  userId: postUserId,
+                                  fallbackUrl: userPhotoUrl,
+                                  radius: 18,
+                                  iconSize: 18,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      CircleAvatar(
-                                        radius: 18,
-                                        backgroundColor:
-                                            const Color(0xFFB388FF),
-                                        backgroundImage:
-                                            userPhotoUrl.isNotEmpty
-                                                ? NetworkImage(userPhotoUrl)
-                                                : null,
-                                        child: userPhotoUrl.isEmpty
-                                            ? const Icon(Icons.person,
-                                                size: 18,
-                                                color: Colors.white)
-                                            : null,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              userName,
-                                              style: const TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                            if (postedAt != null)
-                                              Text(
-                                                _formatTime(postedAt),
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  color:
-                                                      Colors.grey.shade600,
-                                                ),
-                                              ),
-                                          ],
+                                      Text(
+                                        userName,
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
                                         ),
                                       ),
-                                      if (isOwn)
-                                        IconButton(
-                                          icon: const Icon(
-                                              Icons.delete_outline,
-                                              size: 20),
-                                          color: Colors.grey.shade500,
-                                          tooltip: 'Delete post',
-                                          onPressed: () async {
-                                            final confirmed =
-                                                await showDialog<bool>(
-                                              context: context,
-                                              builder: (ctx) => AlertDialog(
-                                                title: const Text(
-                                                    'Delete post?'),
-                                                content: const Text(
-                                                    'This will permanently remove your post.'),
-                                                actions: [
-                                                  TextButton(
-                                                    onPressed: () =>
-                                                        Navigator.pop(
-                                                            ctx, false),
-                                                    child:
-                                                        const Text('Cancel'),
-                                                  ),
-                                                  TextButton(
-                                                    onPressed: () =>
-                                                        Navigator.pop(
-                                                            ctx, true),
-                                                    child: const Text(
-                                                      'Delete',
-                                                      style: TextStyle(
-                                                          color: Colors.red),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            );
-                                            if (confirmed == true) {
-                                              await FirebaseFirestore.instance
-                                                  .collection('posts')
-                                                  .doc(postId)
-                                                  .delete();
-                                            }
-                                          },
+                                      if (postedAt != null)
+                                        Text(
+                                          _formatTime(postedAt),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey.shade600,
+                                          ),
                                         ),
                                     ],
                                   ),
                                 ),
-                                if (imageUrl.isNotEmpty)
-                                  ClipRRect(
-                                    borderRadius: const BorderRadius.vertical(
-                                        bottom: Radius.zero),
-                                    child: Image.network(
-                                      imageUrl,
-                                      width: double.infinity,
-                                      fit: BoxFit.cover,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                        return Container(
-                                          height: 180,
-                                          color: const Color(0xFFF1EBFF),
-                                          alignment: Alignment.center,
-                                          child: const Text(
-                                              'Could not load image'),
-                                        );
-                                      },
-                                    ),
+                                if (isOwn)
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline,
+                                        size: 20),
+                                    color: Colors.grey.shade500,
+                                    tooltip: 'Delete post',
+                                    onPressed: () async {
+                                      final confirmed = await showDialog<bool>(
+                                        context: context,
+                                        builder: (ctx) => AlertDialog(
+                                          title: const Text('Delete post?'),
+                                          content: const Text(
+                                              'This will permanently remove your post.'),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(ctx, false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(ctx, true),
+                                              child: const Text(
+                                                'Delete',
+                                                style: TextStyle(
+                                                    color: Colors.red),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (confirmed == true) {
+                                        await FirebaseFirestore.instance
+                                            .collection('posts')
+                                            .doc(postId)
+                                            .delete();
+                                      }
+                                    },
                                   ),
-                                if (caption.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                        16, 10, 16, 14),
-                                    child: Text(
-                                      caption,
-                                      style:
-                                          const TextStyle(fontSize: 14),
-                                    ),
-                                  )
-                                else
-                                  const SizedBox(height: 8),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-                                  child: Row(
-                                    children: [
-                                      IconButton(
-                                        onPressed: isOwnPost
-                                            ? null
-                                            : () => toggleLikeOnPost(
-                                              postId: postId,
-                                              currentUserId: widget.session.userId,
-                                        ),
-                                        icon: Icon(
-                                          isLiked ? Icons.favorite : Icons.favorite_border,
-                                          color: isLiked ? Colors.redAccent : Colors.grey.shade700,
-                                        ),
-                                      ),
-                                      Text(
-                                        '$likeCount',
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.grey.shade700,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        likeCount == 1 ? 'like' : 'likes',
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          color: Colors.grey.shade700,
-                                        ),
-                                      ),
-                                    ],
+                              ],
+                            ),
+                          ),
+                          if (imageUrl.isNotEmpty)
+                            ClipRRect(
+                              borderRadius: const BorderRadius.vertical(
+                                  bottom: Radius.zero),
+                              child: Image.network(
+                                imageUrl,
+                                width: double.infinity,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) {
+                                  return Container(
+                                    height: 180,
+                                    color: const Color(0xFFF1EBFF),
+                                    alignment: Alignment.center,
+                                    child: const Text('Could not load image'),
+                                  );
+                                },
+                              ),
+                            ),
+                          if (caption.isNotEmpty)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                              child: Text(
+                                caption,
+                                style: const TextStyle(fontSize: 14),
+                              ),
+                            )
+                          else
+                            const SizedBox(height: 8),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  onPressed: isOwnPost
+                                      ? null
+                                      : () => toggleLikeOnPost(
+                                            postId: postId,
+                                            currentUserId:
+                                                widget.session.userId,
+                                          ),
+                                  icon: Icon(
+                                    isLiked
+                                        ? Icons.favorite
+                                        : Icons.favorite_border,
+                                    color: isLiked
+                                        ? Colors.redAccent
+                                        : Colors.grey.shade700,
+                                  ),
+                                ),
+                                Text(
+                                  '$likeCount',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  likeCount == 1 ? 'like' : 'likes',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.grey.shade700,
                                   ),
                                 ),
                               ],
                             ),
-                          );
-                        }),
-                      ],
+                          ),
+                        ],
+                      ),
                     );
-                  },
-                );
-              },
-            ),
+                  }),
+                ],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
-
 
 class CreatePostPage extends StatefulWidget {
   final String groupId;
@@ -4706,7 +4824,8 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
   Future<String> _uploadImage(XFile file) async {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final key = 'posts/${widget.groupId}/${widget.session.userId}_$timestamp.jpg';
+    final key =
+        'posts/${widget.groupId}/${widget.session.userId}_$timestamp.jpg';
     final bytes = _selectedImageBytes ?? await file.readAsBytes();
     return S3StorageService.uploadBytes(
       bytes: bytes,
@@ -4725,22 +4844,35 @@ class _CreatePostPageState extends State<CreatePostPage> {
       return;
     }
 
+    final promptDate = _promptDateKey(DateTime.now());
+    final existingPostToday = await FirebaseFirestore.instance
+        .collection('posts')
+        .where('groupId', isEqualTo: widget.groupId)
+        .where('userId', isEqualTo: widget.session.userId)
+        .where('promptDate', isEqualTo: promptDate)
+        .limit(1)
+        .get();
+
+    if (existingPostToday.docs.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You already posted today.')),
+      );
+      return;
+    }
+
     setState(() {
       _isPosting = true;
     });
 
     try {
-      final now = DateTime.now();
       final promptText = _effectivePromptForPost();
-      final promptDate = _promptDateKey(now);
 
       final imageUrl =
           _selectedImage != null ? await _uploadImage(_selectedImage!) : '';
 
       final posterName = await _resolveDisplayName(widget.session);
 
-      final postRef =
-          await FirebaseFirestore.instance.collection('posts').add({
+      final postRef = await FirebaseFirestore.instance.collection('posts').add({
         'groupId': widget.groupId,
         'groupName': widget.groupName,
         'userId': widget.session.userId,
@@ -4751,8 +4883,8 @@ class _CreatePostPageState extends State<CreatePostPage> {
         'imageUrl': imageUrl,
         'prompt': promptText,
         'promptDate': promptDate,
-            'likeCount': 0,
-            'likedBy': <String>[],
+        'likeCount': 0,
+        'likedBy': <String>[],
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -4800,8 +4932,8 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
   @override
   Widget build(BuildContext context) {
-    final displayPrompt = _todayPrompt ??
-        fallbackDailyPrompt(_promptDateKey(DateTime.now()));
+    final displayPrompt =
+        _todayPrompt ?? fallbackDailyPrompt(_promptDateKey(DateTime.now()));
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -4879,7 +5011,6 @@ class _CreatePostPageState extends State<CreatePostPage> {
               ),
             ),
             const SizedBox(height: 24),
-
             const Text(
               'Photo',
               style: TextStyle(
@@ -4889,7 +5020,6 @@ class _CreatePostPageState extends State<CreatePostPage> {
               ),
             ),
             const SizedBox(height: 12),
-
             Container(
               width: double.infinity,
               height: 260,
@@ -4912,9 +5042,7 @@ class _CreatePostPageState extends State<CreatePostPage> {
                       ),
                     ),
             ),
-
             const SizedBox(height: 16),
-
             Row(
               children: [
                 Expanded(
@@ -4964,9 +5092,7 @@ class _CreatePostPageState extends State<CreatePostPage> {
                 ),
               ],
             ),
-
             const SizedBox(height: 24),
-
             const Text(
               'Caption',
               style: TextStyle(
@@ -4976,7 +5102,6 @@ class _CreatePostPageState extends State<CreatePostPage> {
               ),
             ),
             const SizedBox(height: 12),
-
             TextField(
               controller: _captionController,
               maxLines: 4,
@@ -4991,9 +5116,7 @@ class _CreatePostPageState extends State<CreatePostPage> {
                 ),
               ),
             ),
-
             const SizedBox(height: 28),
-
             SizedBox(
               width: double.infinity,
               height: 52,
@@ -5126,7 +5249,7 @@ class PersonalFeedPage extends StatelessWidget {
           }
 
           final groupedPosts =
-          <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+              <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
           final orderedDays = <String>[];
 
           for (final doc in docs) {
@@ -5152,7 +5275,7 @@ class PersonalFeedPage extends StatelessWidget {
               final dayKey = orderedDays[index];
               final dayPosts = groupedPosts[dayKey]!;
               final firstTimestamp =
-              dayPosts.first.data()['createdAt'] as Timestamp;
+                  dayPosts.first.data()['createdAt'] as Timestamp;
               final dayDate = firstTimestamp.toDate();
 
               return Column(
@@ -5180,7 +5303,8 @@ class PersonalFeedPage extends StatelessWidget {
                     final postId = postDoc.id;
                     final postOwnerId = post['userId'] as String? ?? '';
                     final likeCount = (post['likeCount'] as int?) ?? 0;
-                    final likedBy = List<String>.from((post['likedBy'] as List?) ?? []);
+                    final likedBy =
+                        List<String>.from((post['likedBy'] as List?) ?? []);
                     final isLiked = likedBy.contains(session.userId);
                     final isOwnPost = postOwnerId == session.userId;
 
@@ -5259,7 +5383,6 @@ class PersonalFeedPage extends StatelessWidget {
                               ),
                             ),
                           ],
-
                         ],
                       ),
                     );
@@ -5290,6 +5413,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _isDeleting = false;
+  final ImagePicker _picker = ImagePicker();
 
   void _goToHome(BuildContext context) {
     Navigator.of(context).pushReplacement(
@@ -5326,8 +5450,9 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _updateProfileFields(Map<String, dynamic> fields) async {
-    final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(widget.session.userId);
+    final userDoc = FirebaseFirestore.instance
+        .collection('users')
+        .doc(widget.session.userId);
 
     try {
       await userDoc.set({
@@ -5404,7 +5529,8 @@ class _ProfilePageState extends State<ProfilePage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Failed to delete account. Please try again later.'),
+              content:
+                  Text('Failed to delete account. Please try again later.'),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -5419,39 +5545,57 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  Future<void> _editPhotoUrl(String currentUrl) async {
-    final controller = TextEditingController(text: currentUrl);
+  Future<String> _uploadProfilePicture(XFile file) async {
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final key = 'profile-photos/${widget.session.userId}/$timestamp.jpg';
+    final bytes = await file.readAsBytes();
+    return S3StorageService.uploadBytes(
+      bytes: bytes,
+      key: key,
+      contentType: 'image/jpeg',
+    );
+  }
+
+  Future<void> _pickAndUploadProfilePhoto() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+    );
+    if (picked == null) return;
 
     try {
-      final result = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Update profile photo'),
-          content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(
-              labelText: 'Image URL',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-              child: const Text('Save'),
-            ),
-          ],
+      final photoUrl = await _uploadProfilePicture(picked);
+      if (photoUrl.trim().isEmpty) {
+        throw StateError('S3 upload returned an empty URL.');
+      }
+      await _updateProfileFields({'profilePicture': photoUrl});
+      await _syncProfilePhotoToPosts(photoUrl);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to upload photo. Please try again.'),
+          behavior: SnackBarBehavior.floating,
         ),
       );
-
-      if (result != null) {
-        await _updateProfileFields({'profilePicture': result});
-      }
-    } finally {
-      controller.dispose();
     }
+  }
+
+  Future<void> _syncProfilePhotoToPosts(String photoUrl) async {
+    final postsSnap = await FirebaseFirestore.instance
+        .collection('posts')
+        .where('userId', isEqualTo: widget.session.userId)
+        .get();
+
+    if (postsSnap.docs.isEmpty) return;
+
+    final batch = FirebaseFirestore.instance.batch();
+    for (final postDoc in postsSnap.docs) {
+      batch.update(postDoc.reference, {
+        'userPhotoUrl': photoUrl,
+      });
+    }
+    await batch.commit();
   }
 
   Future<void> _editName({
@@ -5476,7 +5620,8 @@ class _ProfilePageState extends State<ProfilePage> {
               child: const Text('Cancel'),
             ),
             TextButton(
-              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+              onPressed: () =>
+                  Navigator.of(context).pop(controller.text.trim()),
               child: const Text('Save'),
             ),
           ],
@@ -5495,8 +5640,9 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
-    final userDocRef =
-        FirebaseFirestore.instance.collection('users').doc(widget.session.userId);
+    final userDocRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(widget.session.userId);
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: userDocRef.snapshots(),
@@ -5539,9 +5685,14 @@ class _ProfilePageState extends State<ProfilePage> {
             .where('userId', isEqualTo: widget.session.userId)
             .orderBy('createdAt', descending: true)
             .snapshots();
-        final groupsCount = (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
-        final photoUrl = (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
-        final initial = (fullName.isNotEmpty ? fullName[0] : (email.isNotEmpty ? email[0] : 'U')).toUpperCase();
+        final groupsCount =
+            (data?['groups'] is List) ? (data?['groups'] as List).length : 0;
+        final photoUrl =
+            (data?['profilePicture'] as String?) ?? widget.session.photoUrl;
+        final initial = (fullName.isNotEmpty
+                ? fullName[0]
+                : (email.isNotEmpty ? email[0] : 'U'))
+            .toUpperCase();
 
         return Scaffold(
           backgroundColor: Colors.transparent,
@@ -5573,17 +5724,20 @@ class _ProfilePageState extends State<ProfilePage> {
                             ),
                             child: ClipOval(
                               child: photoUrl != null && photoUrl.isNotEmpty
-                                  ? Image.network(
-                                      photoUrl,
-                                      fit: BoxFit.cover,
-                                      errorBuilder:
-                                          (context, error, stackTrace) => Center(
-                                        child: Text(
-                                          initial,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 52,
-                                            fontWeight: FontWeight.bold,
+                                  ? SizedBox.expand(
+                                      child: Image.network(
+                                        photoUrl,
+                                        fit: BoxFit.cover,
+                                        errorBuilder:
+                                            (context, error, stackTrace) =>
+                                                Center(
+                                          child: Text(
+                                            initial,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 52,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -5621,7 +5775,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                           const SizedBox(height: 8),
                           TextButton(
-                            onPressed: () => _editPhotoUrl(photoUrl ?? ''),
+                            onPressed: _pickAndUploadProfilePhoto,
                             child: const Text(
                               'Change photo',
                               style: TextStyle(
@@ -5675,10 +5829,12 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                         const SizedBox(width: 16),
                         Expanded(
-                          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          child: StreamBuilder<
+                              QuerySnapshot<Map<String, dynamic>>>(
                             stream: FirebaseFirestore.instance
                                 .collection('posts')
-                                .where('userId', isEqualTo: widget.session.userId)
+                                .where('userId',
+                                    isEqualTo: widget.session.userId)
                                 .orderBy('createdAt', descending: true)
                                 .snapshots(),
                             builder: (context, postsSnap) {
@@ -5700,7 +5856,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                       ),
                                     ),
                                     child: const Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       children: [
                                         Text(
                                           '!',
@@ -5727,7 +5884,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                 );
                               }
 
-                              final postsCount = postsSnap.data?.docs.length ?? 0;
+                              final postsCount =
+                                  postsSnap.data?.docs.length ?? 0;
 
                               return InkWell(
                                 borderRadius: BorderRadius.circular(24),
@@ -6080,5 +6238,3 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 }
-
-
