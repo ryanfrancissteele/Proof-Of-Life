@@ -1964,15 +1964,17 @@ class _HomePageState extends State<HomePage> {
                           backgroundColor: const Color(0xFFB388FF),
                           child: ClipOval(
                             child: (photoUrl != null && photoUrl.isNotEmpty)
-                                ? Image.network(
-                                    photoUrl,
-                                    fit: BoxFit.cover,
-                                    errorBuilder:
-                                        (context, error, stackTrace) =>
-                                            const Icon(
-                                      Icons.person,
-                                      size: 28,
-                                      color: Colors.white,
+                                ? SizedBox.expand(
+                                    child: Image.network(
+                                      photoUrl,
+                                      fit: BoxFit.cover,
+                                      errorBuilder:
+                                          (context, error, stackTrace) =>
+                                              const Icon(
+                                        Icons.person,
+                                        size: 28,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                   )
                                 : const Icon(
@@ -2506,29 +2508,11 @@ class _RecentPostCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
             child: Row(
               children: [
-                CircleAvatar(
+                _UserAvatar(
+                  userId: postOwnerId,
+                  fallbackUrl: userPhotoUrl,
                   radius: 18,
-                  backgroundColor: const Color(0xFFB388FF),
-                  child: ClipOval(
-                    child: userPhotoUrl.isNotEmpty
-                        ? Image.network(
-                            userPhotoUrl,
-                            fit: BoxFit.cover,
-                            width: 36,
-                            height: 36,
-                            errorBuilder:
-                                (context, error, stackTrace) => const Icon(
-                              Icons.person,
-                              size: 18,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.person,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                  ),
+                  iconSize: 18,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -2620,6 +2604,67 @@ class _RecentPostCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _UserAvatar extends StatelessWidget {
+  final String userId;
+  final String fallbackUrl;
+  final double radius;
+  final double iconSize;
+
+  const _UserAvatar({
+    required this.userId,
+    required this.fallbackUrl,
+    this.radius = 18,
+    this.iconSize = 18,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (userId.trim().isEmpty) {
+      return _buildAvatar(fallbackUrl);
+    }
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final profilePicture =
+            (snapshot.data?.data()?['profilePicture'] as String?) ?? '';
+        final effectiveUrl =
+            profilePicture.trim().isNotEmpty ? profilePicture : fallbackUrl;
+        return _buildAvatar(effectiveUrl);
+      },
+    );
+  }
+
+  Widget _buildAvatar(String photoUrl) {
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: const Color(0xFFB388FF),
+      child: ClipOval(
+        child: photoUrl.isNotEmpty
+            ? SizedBox.expand(
+                child: Image.network(
+                  photoUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) => Icon(
+                    Icons.person,
+                    size: iconSize,
+                    color: Colors.white,
+                  ),
+                ),
+              )
+            : Icon(
+                Icons.person,
+                size: iconSize,
+                color: Colors.white,
+              ),
       ),
     );
   }
@@ -3811,16 +3856,15 @@ class GroupDetailPage extends StatefulWidget {
                                     backgroundColor: const Color(0xFFB388FF),
                                     child: ClipOval(
                                       child: profilePicture.isNotEmpty
-                                          ? Image.network(
-                                              profilePicture,
-                                              fit: BoxFit.cover,
-                                              width: 44,
-                                              height: 44,
-                                              errorBuilder:
-                                                  (context, error, stackTrace) =>
-                                                      const Icon(
-                                                Icons.person,
-                                                color: Colors.white,
+                                          ? SizedBox.expand(
+                                              child: Image.network(
+                                                profilePicture,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (context, error, stackTrace) =>
+                                                    const Icon(
+                                                  Icons.person,
+                                                  color: Colors.white,
+                                                ),
                                               ),
                                             )
                                           : const Icon(
@@ -4478,29 +4522,11 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                       16, 14, 8, 10),
                                   child: Row(
                                     children: [
-                                      CircleAvatar(
+                                      _UserAvatar(
+                                        userId: postUserId,
+                                        fallbackUrl: userPhotoUrl,
                                         radius: 18,
-                                        backgroundColor: const Color(0xFFB388FF),
-                                        child: ClipOval(
-                                          child: userPhotoUrl.isNotEmpty
-                                              ? Image.network(
-                                                  userPhotoUrl,
-                                                  fit: BoxFit.cover,
-                                                  width: 36,
-                                                  height: 36,
-                                                  errorBuilder: (context, error, stackTrace) =>
-                                                      const Icon(
-                                                    Icons.person,
-                                                    size: 18,
-                                                    color: Colors.white,
-                                                  ),
-                                                )
-                                              : const Icon(
-                                                  Icons.person,
-                                                  size: 18,
-                                                  color: Colors.white,
-                                                ),
-                                        ),
+                                        iconSize: 18,
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
@@ -5476,6 +5502,7 @@ class _ProfilePageState extends State<ProfilePage> {
         throw StateError('S3 upload returned an empty URL.');
       }
       await _updateProfileFields({'profilePicture': photoUrl});
+      await _syncProfilePhotoToPosts(photoUrl);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -5485,6 +5512,23 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
       );
     }
+  }
+
+  Future<void> _syncProfilePhotoToPosts(String photoUrl) async {
+    final postsSnap = await FirebaseFirestore.instance
+        .collection('posts')
+        .where('userId', isEqualTo: widget.session.userId)
+        .get();
+
+    if (postsSnap.docs.isEmpty) return;
+
+    final batch = FirebaseFirestore.instance.batch();
+    for (final postDoc in postsSnap.docs) {
+      batch.update(postDoc.reference, {
+        'userPhotoUrl': photoUrl,
+      });
+    }
+    await batch.commit();
   }
 
   Future<void> _editName({
@@ -5606,17 +5650,18 @@ class _ProfilePageState extends State<ProfilePage> {
                             ),
                             child: ClipOval(
                               child: photoUrl != null && photoUrl.isNotEmpty
-                                  ? Image.network(
-                                      photoUrl,
-                                      fit: BoxFit.cover,
-                                      errorBuilder:
-                                          (context, error, stackTrace) => Center(
-                                        child: Text(
-                                          initial,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 52,
-                                            fontWeight: FontWeight.bold,
+                                  ? SizedBox.expand(
+                                      child: Image.network(
+                                        photoUrl,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (context, error, stackTrace) => Center(
+                                          child: Text(
+                                            initial,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 52,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
                                         ),
                                       ),
