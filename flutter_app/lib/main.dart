@@ -2350,6 +2350,269 @@ Future<void> toggleLikeOnPost({
   });
 }
 
+// ------- reply helper function ---------------
+Future<void> addReplyToPost({
+  required String postId,
+  required AppSession session,
+  required String text,
+}) async {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return;
+
+  final replyUserName = await _resolveDisplayName(session);
+
+  await FirebaseFirestore.instance
+      .collection('posts')
+      .doc(postId)
+      .collection('replies')
+      .add({
+    'userId': session.userId,
+    'userName': replyUserName,
+    'userPhotoUrl': session.photoUrl ?? '',
+    'text': trimmed,
+    'createdAt': FieldValue.serverTimestamp(),
+  });
+}
+
+// --- replies widget -----------
+class PostRepliesSection extends StatefulWidget {
+  final String postId;
+  final AppSession session;
+
+  const PostRepliesSection({
+    super.key,
+    required this.postId,
+    required this.session,
+  });
+
+  @override
+  State<PostRepliesSection> createState() => _PostRepliesSectionState();
+}
+
+class _PostRepliesSectionState extends State<PostRepliesSection> {
+  final TextEditingController _replyController = TextEditingController();
+  bool _showReplies = false;
+  bool _isSending = false;
+
+  @override
+  void dispose() {
+    _replyController.dispose();
+    super.dispose();
+  }
+
+  String _relativeTime(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'just now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inDays < 1) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  Future<void> _submitReply() async {
+    final text = _replyController.text.trim();
+    if (text.isEmpty) return;
+
+    setState(() {
+      _isSending = true;
+    });
+
+    try {
+      await addReplyToPost(
+        postId: widget.postId,
+        session: widget.session,
+        text: text,
+      );
+
+      _replyController.clear();
+
+      if (mounted) {
+        setState(() {
+          _showReplies = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not send reply: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSending = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final repliesStream = FirebaseFirestore.instance
+        .collection('posts')
+        .doc(widget.postId)
+        .collection('replies')
+        .orderBy('createdAt', descending: false)
+        .snapshots();
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: repliesStream,
+      builder: (context, snapshot) {
+        final replies = snapshot.data?.docs ?? [];
+        final replyCount = replies.length;
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _showReplies = !_showReplies;
+                      });
+                    },
+                    icon: Icon(
+                      _showReplies
+                          ? Icons.chat_bubble
+                          : Icons.chat_bubble_outline,
+                      size: 18,
+                    ),
+                    label: Text(
+                      replyCount == 1 ? '1 reply' : '$replyCount replies',
+                    ),
+                  ),
+                ],
+              ),
+              if (_showReplies) ...[
+                if (replies.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8F5FF),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFE6DAFF)),
+                    ),
+                    child: Column(
+                      children: replies.map((replyDoc) {
+                        final reply = replyDoc.data();
+                        final userName =
+                            (reply['userName'] as String?) ?? 'Someone';
+                        final userPhotoUrl =
+                            (reply['userPhotoUrl'] as String?) ?? '';
+                        final text = (reply['text'] as String?) ?? '';
+                        final createdAt = reply['createdAt'] as Timestamp?;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              CircleAvatar(
+                                radius: 14,
+                                backgroundColor: const Color(0xFFB388FF),
+                                backgroundImage: userPhotoUrl.isNotEmpty
+                                    ? NetworkImage(userPhotoUrl)
+                                    : null,
+                                child: userPhotoUrl.isEmpty
+                                    ? const Icon(
+                                  Icons.person,
+                                  size: 14,
+                                  color: Colors.white,
+                                )
+                                    : null,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              userName,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          if (createdAt != null)
+                                            Text(
+                                              _relativeTime(
+                                                  createdAt.toDate()),
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color:
+                                                Colors.grey.shade600,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        text,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _replyController,
+                        minLines: 1,
+                        maxLines: 3,
+                        decoration: InputDecoration(
+                          hintText: 'Write a reply...',
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      onPressed: _isSending ? null : _submitReply,
+                      icon: const Icon(Icons.send),
+                      color: const Color(0xFF8C6CFF),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
 // ─── Notification Tile ───────────────────────────────────────────────────────
 
 class _NotificationTile extends StatelessWidget {
@@ -2612,6 +2875,10 @@ class _RecentPostCard extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          PostRepliesSection(
+            postId: doc.id,
+            session: session,
           ),
         ],
       ),
@@ -4729,6 +4996,10 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                               ],
                             ),
                           ),
+                          PostRepliesSection(
+                            postId: postId,
+                            session: widget.session,
+                          ),
                         ],
                       ),
                     );
@@ -5383,6 +5654,45 @@ class PersonalFeedPage extends StatelessWidget {
                               ),
                             ),
                           ],
+                          const SizedBox(height: 12),
+
+                          Row(
+                            children: [
+                              IconButton(
+                                onPressed: isOwnPost
+                                    ? null
+                                    : () => toggleLikeOnPost(
+                                  postId: postId,
+                                  currentUserId: session.userId,
+                                ),
+                                icon: Icon(
+                                  isLiked ? Icons.favorite : Icons.favorite_border,
+                                  color: isLiked ? Colors.redAccent : Colors.grey.shade700,
+                                ),
+                              ),
+                              Text(
+                                '$likeCount',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.grey.shade700,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                likeCount == 1 ? 'like' : 'likes',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.grey.shade700,
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          PostRepliesSection(
+                            postId: postId,
+                            session: session,
+                          ),
                         ],
                       ),
                     );
