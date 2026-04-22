@@ -2549,6 +2549,7 @@ Future<void> addReplyToPost({
     'userId': session.userId,
     'userName': replyUserName,
     'userPhotoUrl': session.photoUrl ?? '',
+    'profilePicture': session.photoUrl ?? '',
     'text': trimmed,
     'createdAt': FieldValue.serverTimestamp(),
   });
@@ -2679,10 +2680,13 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                     child: Column(
                       children: replies.map((replyDoc) {
                         final reply = replyDoc.data();
+                        final replyUserId = (reply['userId'] as String?) ?? '';
                         final userName =
                             (reply['userName'] as String?) ?? 'Someone';
-                        final userPhotoUrl =
-                            (reply['userPhotoUrl'] as String?) ?? '';
+                        final userPhotoUrl = ((reply['userPhotoUrl'] as String?) ??
+                                (reply['profilePicture'] as String?) ??
+                                '')
+                            .trim();
                         final text = (reply['text'] as String?) ?? '';
                         final createdAt = reply['createdAt'] as Timestamp?;
 
@@ -2691,19 +2695,11 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CircleAvatar(
+                              _UserAvatar(
+                                userId: replyUserId,
+                                fallbackUrl: userPhotoUrl,
                                 radius: 14,
-                                backgroundColor: const Color(0xFFB388FF),
-                                backgroundImage: userPhotoUrl.isNotEmpty
-                                    ? NetworkImage(userPhotoUrl)
-                                    : null,
-                                child: userPhotoUrl.isEmpty
-                                    ? const Icon(
-                                  Icons.person,
-                                  size: 14,
-                                  color: Colors.white,
-                                )
-                                    : null,
+                                iconSize: 14,
                               ),
                               const SizedBox(width: 8),
                               Expanded(
