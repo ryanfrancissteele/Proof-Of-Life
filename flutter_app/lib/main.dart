@@ -4689,6 +4689,10 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
 
   @override
   Widget build(BuildContext context) {
+    final groupStream = FirebaseFirestore.instance
+        .collection('groups')
+        .doc(widget.groupId)
+        .snapshots();
     final feedStream = FirebaseFirestore.instance
         .collection('posts')
         .where('groupId', isEqualTo: widget.groupId)
@@ -4709,60 +4713,68 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
           ),
         ),
       ),
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: feedStream,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
+      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: groupStream,
+        builder: (context, groupSnapshot) {
+          final groupData = groupSnapshot.data?.data();
+          final createdBy = (groupData?['createdBy'] as String?) ?? '';
+          final isLeader =
+              createdBy.trim().isNotEmpty && createdBy == widget.session.userId;
 
-          if (snapshot.hasError) {
-            return const Center(
-              child: Text('Could not load the group feed.'),
-            );
-          }
+          return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: feedStream,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
 
-          final docs = snapshot.data?.docs ?? [];
+              if (snapshot.hasError) {
+                return const Center(
+                  child: Text('Could not load the group feed.'),
+                );
+              }
 
-          if (docs.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'No posts found for this group yet.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
+              final docs = snapshot.data?.docs ?? [];
 
-          _scrollToBottom();
+              if (docs.isEmpty) {
+                return const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'No posts found for this group yet.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                );
+              }
 
-          // Firestore index uses DESC; reverse here so oldest→newest
-          // final orderedDocs = docs.reversed.toList();
-          final orderedDocs = docs.toList();
+              _scrollToBottom();
 
-          final groupedPosts =
-              <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
-          final orderedDays = <String>[];
+              // Firestore index uses DESC; reverse here so oldest→newest
+              // final orderedDocs = docs.reversed.toList();
+              final orderedDocs = docs.toList();
 
-          for (final doc in orderedDocs) {
-            final data = doc.data();
-            final timestamp = data['createdAt'] as Timestamp?;
-            if (timestamp == null) continue;
+              final groupedPosts =
+                  <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+              final orderedDays = <String>[];
 
-            final date = timestamp.toDate();
-            final dayKey = '${date.year}-${date.month}-${date.day}';
+              for (final doc in orderedDocs) {
+                final data = doc.data();
+                final timestamp = data['createdAt'] as Timestamp?;
+                if (timestamp == null) continue;
 
-            if (!groupedPosts.containsKey(dayKey)) {
-              groupedPosts[dayKey] = [];
-              orderedDays.add(dayKey);
-            }
+                final date = timestamp.toDate();
+                final dayKey = '${date.year}-${date.month}-${date.day}';
 
-            groupedPosts[dayKey]!.add(doc);
-          }
+                if (!groupedPosts.containsKey(dayKey)) {
+                  groupedPosts[dayKey] = [];
+                  orderedDays.add(dayKey);
+                }
 
-          return ListView.builder(
+                groupedPosts[dayKey]!.add(doc);
+              }
+
+              return ListView.builder(
             controller: _scrollController,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             itemCount: orderedDays.length,
@@ -4840,6 +4852,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                         List<String>.from((post['likedBy'] as List?) ?? []);
                     final isLiked = likedBy.contains(widget.session.userId);
                     final isOwnPost = postOwnerId == widget.session.userId;
+                    final canDeletePost = isOwn || isLeader;
 
                     return Container(
                       width: double.infinity,
@@ -4885,7 +4898,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                     ],
                                   ),
                                 ),
-                                if (isOwn)
+                                if (canDeletePost)
                                   IconButton(
                                     icon: const Icon(Icons.delete_outline,
                                         size: 20),
@@ -4896,8 +4909,11 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                         context: context,
                                         builder: (ctx) => AlertDialog(
                                           title: const Text('Delete post?'),
-                                          content: const Text(
-                                              'This will permanently remove your post.'),
+                                          content: Text(
+                                            isOwn
+                                                ? 'This will permanently remove your post.'
+                                                : 'This will permanently remove this post.',
+                                          ),
                                           actions: [
                                             TextButton(
                                               onPressed: () =>
@@ -5005,6 +5021,8 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                     );
                   }),
                 ],
+              );
+            },
               );
             },
           );
