@@ -1806,6 +1806,129 @@ class _HomePageState extends State<HomePage> {
     await batch.commit();
   }
 
+  String _todayPromptDateKey() {
+    final now = DateTime.now();
+    final month = now.month.toString().padLeft(2, '0');
+    final day = now.day.toString().padLeft(2, '0');
+    return '${now.year}-$month-$day';
+  }
+
+  Future<Set<String>> _postedTodayGroupIds(List<String> groupIds) async {
+    if (groupIds.isEmpty) return <String>{};
+
+    final postedGroupIds = <String>{};
+    final promptDate = _todayPromptDateKey();
+
+    for (var i = 0; i < groupIds.length; i += 30) {
+      final groupChunk = groupIds.skip(i).take(30).toList();
+      final snapshot = await FirebaseFirestore.instance
+          .collection('posts')
+          .where('userId', isEqualTo: widget.session.userId)
+          .where('promptDate', isEqualTo: promptDate)
+          .where('groupId', whereIn: groupChunk)
+          .get();
+
+      for (final doc in snapshot.docs) {
+        final groupId = (doc.data()['groupId'] as String?)?.trim();
+        if (groupId != null && groupId.isNotEmpty) {
+          postedGroupIds.add(groupId);
+        }
+      }
+    }
+
+    return postedGroupIds;
+  }
+
+  Future<void> _openGroupFeed(BuildContext context, String groupId) async {
+    final groupDoc =
+        await FirebaseFirestore.instance.collection('groups').doc(groupId).get();
+    final groupName = (groupDoc.data()?['name'] as String?) ?? 'Group';
+    if (!context.mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GroupFeedPage(
+          groupId: groupId,
+          groupName: groupName,
+          session: widget.session,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openGroupFeedPicker(
+      BuildContext context, List<String> groupIds) async {
+    final groupDocs = await Future.wait(
+      groupIds.map((id) =>
+          FirebaseFirestore.instance.collection('groups').doc(id).get()),
+    );
+    if (!context.mounted) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Pick a group feed',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ...groupDocs.map((doc) {
+                final name = (doc.data()?['name'] as String?) ?? 'Group';
+                return ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFE6DAFF),
+                    child: Icon(Icons.groups_outlined, color: Color(0xFF8C6CFF)),
+                  ),
+                  title: Text(name),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => GroupFeedPage(
+                          groupId: doc.id,
+                          groupName: name,
+                          session: widget.session,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              }),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _startPost(BuildContext context, List<String> groupIds) async {
     if (groupIds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1814,10 +1937,25 @@ class _HomePageState extends State<HomePage> {
       return;
     }
 
-    if (groupIds.length == 1) {
+    final postedToday = await _postedTodayGroupIds(groupIds);
+    if (!context.mounted) return;
+
+    final unpostedGroups =
+        groupIds.where((id) => !postedToday.contains(id)).toList();
+
+    if (unpostedGroups.isEmpty) {
+      if (groupIds.length == 1) {
+        await _openGroupFeed(context, groupIds.first);
+      } else {
+        await _openGroupFeedPicker(context, groupIds);
+      }
+      return;
+    }
+
+    if (unpostedGroups.length == 1) {
       final groupDoc = await FirebaseFirestore.instance
           .collection('groups')
-          .doc(groupIds.first)
+          .doc(unpostedGroups.first)
           .get();
       final groupName = (groupDoc.data()?['name'] as String?) ?? 'Group';
       if (!context.mounted) return;
@@ -1825,7 +1963,7 @@ class _HomePageState extends State<HomePage> {
         context,
         MaterialPageRoute(
           builder: (_) => CreatePostPage(
-            groupId: groupIds.first,
+            groupId: unpostedGroups.first,
             groupName: groupName,
             session: widget.session,
           ),
@@ -1834,9 +1972,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
 
-    // Multiple groups — fetch names then show a picker
+    // Multiple unposted groups: fetch names then show a picker
     final groupDocs = await Future.wait(
-      groupIds.map((id) =>
+      unpostedGroups.map((id) =>
           FirebaseFirestore.instance.collection('groups').doc(id).get()),
     );
     if (!context.mounted) return;
@@ -2027,67 +2165,109 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     const SizedBox(height: 24),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(24),
-                      onTap: () => _startPost(context, userGroups),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
+                    FutureBuilder<Set<String>>(
+                      future: _postedTodayGroupIds(userGroups),
+                      builder: (context, postedTodaySnap) {
+                        final postedToday = postedTodaySnap.data ?? <String>{};
+                        final unpostedGroups = userGroups
+                            .where((id) => !postedToday.contains(id))
+                            .toList();
+                        final allPostedToday =
+                            userGroups.isNotEmpty && unpostedGroups.isEmpty;
+                        final oneGroupCompleted =
+                            allPostedToday && userGroups.length == 1;
+                        final allGroupsCompleted =
+                            allPostedToday && userGroups.length > 1;
+
+                        final cardTitle = allPostedToday
+                            ? "You proved you're alive!"
+                            : 'Share your proof of life';
+                        final cardSubtitle = oneGroupCompleted
+                            ? "Proof delivered and pulse confirmed. Now go see what your circle shared with you!"
+                            : allGroupsCompleted
+                                ? "Proof delivered across every circle - iconic. Tap to pick a group and see what everyone shared."
+                                : (unpostedGroups.length < userGroups.length &&
+                                        userGroups.length > 1)
+                                    ? "Beautiful consistency. You still have ${unpostedGroups.length} ${unpostedGroups.length == 1 ? 'group' : 'groups'} left to share with today."
+                                    : "One photo, one moment - let them know you're here";
+                        final cardIcon = allPostedToday
+                            ? Icons.celebration_outlined
+                            : Icons.photo_camera_outlined;
+
+                        return InkWell(
                           borderRadius: BorderRadius.circular(24),
-                          gradient: const LinearGradient(
-                            colors: [
-                              Color(0xFFB57CFF),
-                              Color(0xFF8C6CFF),
-                              Color(0xFFF38EFF),
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 60,
-                              height: 60,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.2),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: const Icon(
-                                Icons.photo_camera_outlined,
-                                color: Colors.white,
-                                size: 30,
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'Share your proof of life',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    "One photo, one moment — let them know you're here",
-                                    style: TextStyle(
-                                      color: Colors.white.withOpacity(0.9),
-                                      fontSize: 14,
-                                    ),
-                                  ),
+                          onTap: () async {
+                            if (allPostedToday) {
+                              if (oneGroupCompleted) {
+                                await _openGroupFeed(context, userGroups.first);
+                              } else if (allGroupsCompleted) {
+                                await _openGroupFeedPicker(context, userGroups);
+                              }
+                              return;
+                            }
+                            await _startPost(context, userGroups);
+                          },
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(24),
+                              gradient: const LinearGradient(
+                                colors: [
+                                  Color(0xFFB57CFF),
+                                  Color(0xFF8C6CFF),
+                                  Color(0xFFF38EFF),
                                 ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Container(
+                                  width: 60,
+                                  height: 60,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.2),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Icon(
+                                    cardIcon,
+                                    color: Colors.white,
+                                    size: 30,
+                                  ),
+                                ),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        cardTitle,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        cardSubtitle,
+                                        style: TextStyle(
+                                          color: Colors.white.withOpacity(0.9),
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
                     // ── Recent Activity ────────────────────────────────────
                     StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -2369,6 +2549,7 @@ Future<void> addReplyToPost({
     'userId': session.userId,
     'userName': replyUserName,
     'userPhotoUrl': session.photoUrl ?? '',
+    'profilePicture': session.photoUrl ?? '',
     'text': trimmed,
     'createdAt': FieldValue.serverTimestamp(),
   });
@@ -2499,10 +2680,13 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                     child: Column(
                       children: replies.map((replyDoc) {
                         final reply = replyDoc.data();
+                        final replyUserId = (reply['userId'] as String?) ?? '';
                         final userName =
                             (reply['userName'] as String?) ?? 'Someone';
-                        final userPhotoUrl =
-                            (reply['userPhotoUrl'] as String?) ?? '';
+                        final userPhotoUrl = ((reply['userPhotoUrl'] as String?) ??
+                                (reply['profilePicture'] as String?) ??
+                                '')
+                            .trim();
                         final text = (reply['text'] as String?) ?? '';
                         final createdAt = reply['createdAt'] as Timestamp?;
 
@@ -2511,19 +2695,11 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CircleAvatar(
+                              _UserAvatar(
+                                userId: replyUserId,
+                                fallbackUrl: userPhotoUrl,
                                 radius: 14,
-                                backgroundColor: const Color(0xFFB388FF),
-                                backgroundImage: userPhotoUrl.isNotEmpty
-                                    ? NetworkImage(userPhotoUrl)
-                                    : null,
-                                child: userPhotoUrl.isEmpty
-                                    ? const Icon(
-                                  Icons.person,
-                                  size: 14,
-                                  color: Colors.white,
-                                )
-                                    : null,
+                                iconSize: 14,
                               ),
                               const SizedBox(width: 8),
                               Expanded(
@@ -4639,14 +4815,6 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
     super.dispose();
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-      }
-    });
-  }
-
   String _formatDayHeader(DateTime date) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -4689,6 +4857,10 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
 
   @override
   Widget build(BuildContext context) {
+    final groupStream = FirebaseFirestore.instance
+        .collection('groups')
+        .doc(widget.groupId)
+        .snapshots();
     final feedStream = FirebaseFirestore.instance
         .collection('posts')
         .where('groupId', isEqualTo: widget.groupId)
@@ -4709,60 +4881,66 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
           ),
         ),
       ),
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: feedStream,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
+      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: groupStream,
+        builder: (context, groupSnapshot) {
+          final groupData = groupSnapshot.data?.data();
+          final createdBy = (groupData?['createdBy'] as String?) ?? '';
+          final isLeader =
+              createdBy.trim().isNotEmpty && createdBy == widget.session.userId;
 
-          if (snapshot.hasError) {
-            return const Center(
-              child: Text('Could not load the group feed.'),
-            );
-          }
+          return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: feedStream,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
 
-          final docs = snapshot.data?.docs ?? [];
+              if (snapshot.hasError) {
+                return const Center(
+                  child: Text('Could not load the group feed.'),
+                );
+              }
 
-          if (docs.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'No posts found for this group yet.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
+              final docs = snapshot.data?.docs ?? [];
 
-          _scrollToBottom();
+              if (docs.isEmpty) {
+                return const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'No posts found for this group yet.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                );
+              }
 
-          // Firestore index uses DESC; reverse here so oldest→newest
-          // final orderedDocs = docs.reversed.toList();
-          final orderedDocs = docs.toList();
+              // Firestore index uses DESC; reverse here so oldest→newest
+              // final orderedDocs = docs.reversed.toList();
+              final orderedDocs = docs.toList();
 
-          final groupedPosts =
-              <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
-          final orderedDays = <String>[];
+              final groupedPosts =
+                  <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+              final orderedDays = <String>[];
 
-          for (final doc in orderedDocs) {
-            final data = doc.data();
-            final timestamp = data['createdAt'] as Timestamp?;
-            if (timestamp == null) continue;
+              for (final doc in orderedDocs) {
+                final data = doc.data();
+                final timestamp = data['createdAt'] as Timestamp?;
+                if (timestamp == null) continue;
 
-            final date = timestamp.toDate();
-            final dayKey = '${date.year}-${date.month}-${date.day}';
+                final date = timestamp.toDate();
+                final dayKey = '${date.year}-${date.month}-${date.day}';
 
-            if (!groupedPosts.containsKey(dayKey)) {
-              groupedPosts[dayKey] = [];
-              orderedDays.add(dayKey);
-            }
+                if (!groupedPosts.containsKey(dayKey)) {
+                  groupedPosts[dayKey] = [];
+                  orderedDays.add(dayKey);
+                }
 
-            groupedPosts[dayKey]!.add(doc);
-          }
+                groupedPosts[dayKey]!.add(doc);
+              }
 
-          return ListView.builder(
+              return ListView.builder(
             controller: _scrollController,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             itemCount: orderedDays.length,
@@ -4840,6 +5018,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                         List<String>.from((post['likedBy'] as List?) ?? []);
                     final isLiked = likedBy.contains(widget.session.userId);
                     final isOwnPost = postOwnerId == widget.session.userId;
+                    final canDeletePost = isOwn || isLeader;
 
                     return Container(
                       width: double.infinity,
@@ -4885,7 +5064,7 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                     ],
                                   ),
                                 ),
-                                if (isOwn)
+                                if (canDeletePost)
                                   IconButton(
                                     icon: const Icon(Icons.delete_outline,
                                         size: 20),
@@ -4896,8 +5075,11 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                                         context: context,
                                         builder: (ctx) => AlertDialog(
                                           title: const Text('Delete post?'),
-                                          content: const Text(
-                                              'This will permanently remove your post.'),
+                                          content: Text(
+                                            isOwn
+                                                ? 'This will permanently remove your post.'
+                                                : 'This will permanently remove this post.',
+                                          ),
                                           actions: [
                                             TextButton(
                                               onPressed: () =>
@@ -5005,6 +5187,8 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                     );
                   }),
                 ],
+              );
+            },
               );
             },
           );
