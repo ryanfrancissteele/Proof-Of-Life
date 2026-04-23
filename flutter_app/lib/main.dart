@@ -2535,11 +2535,22 @@ Future<void> addReplyToPost({
   required String postId,
   required AppSession session,
   required String text,
+  String? replyToReplyId,
+  String? replyToUserId,
+  String? replyToUserName,
 }) async {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return;
 
   final replyUserName = await _resolveDisplayName(session);
+
+  final normalizedReplyToReplyId =
+      (replyToReplyId ?? '').trim().isNotEmpty ? replyToReplyId!.trim() : null;
+  final normalizedReplyToUserId =
+      (replyToUserId ?? '').trim().isNotEmpty ? replyToUserId!.trim() : null;
+  final normalizedReplyToUserName = (replyToUserName ?? '').trim().isNotEmpty
+      ? replyToUserName!.trim()
+      : null;
 
   await FirebaseFirestore.instance
       .collection('posts')
@@ -2551,6 +2562,10 @@ Future<void> addReplyToPost({
     'userPhotoUrl': session.photoUrl ?? '',
     'profilePicture': session.photoUrl ?? '',
     'text': trimmed,
+    if (normalizedReplyToReplyId != null) 'replyToReplyId': normalizedReplyToReplyId,
+    if (normalizedReplyToUserId != null) 'replyToUserId': normalizedReplyToUserId,
+    if (normalizedReplyToUserName != null)
+      'replyToUserName': normalizedReplyToUserName,
     'createdAt': FieldValue.serverTimestamp(),
   });
 }
@@ -2572,13 +2587,40 @@ class PostRepliesSection extends StatefulWidget {
 
 class _PostRepliesSectionState extends State<PostRepliesSection> {
   final TextEditingController _replyController = TextEditingController();
+  final FocusNode _replyFocusNode = FocusNode();
   bool _showReplies = false;
   bool _isSending = false;
+  String? _replyToReplyId;
+  String? _replyToUserId;
+  String? _replyToUserName;
 
   @override
   void dispose() {
     _replyController.dispose();
+    _replyFocusNode.dispose();
     super.dispose();
+  }
+
+  void _startReplyTo({
+    required String replyId,
+    required String userId,
+    required String userName,
+  }) {
+    setState(() {
+      _showReplies = true;
+      _replyToReplyId = replyId;
+      _replyToUserId = userId;
+      _replyToUserName = userName;
+    });
+    _replyFocusNode.requestFocus();
+  }
+
+  void _clearReplyTo() {
+    setState(() {
+      _replyToReplyId = null;
+      _replyToUserId = null;
+      _replyToUserName = null;
+    });
   }
 
   String _relativeTime(DateTime dt) {
@@ -2602,9 +2644,13 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
         postId: widget.postId,
         session: widget.session,
         text: text,
+        replyToReplyId: _replyToReplyId,
+        replyToUserId: _replyToUserId,
+        replyToUserName: _replyToUserName,
       );
 
       _replyController.clear();
+      _clearReplyTo();
 
       if (mounted) {
         setState(() {
@@ -2640,6 +2686,8 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
       builder: (context, snapshot) {
         final replies = snapshot.data?.docs ?? [];
         final replyCount = replies.length;
+
+        final replyingToName = (_replyToUserName ?? '').trim();
 
         return Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -2680,6 +2728,7 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                     child: Column(
                       children: replies.map((replyDoc) {
                         final reply = replyDoc.data();
+                        final replyId = replyDoc.id;
                         final replyUserId = (reply['userId'] as String?) ?? '';
                         final userName =
                             (reply['userName'] as String?) ?? 'Someone';
@@ -2688,10 +2737,18 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                                 '')
                             .trim();
                         final text = (reply['text'] as String?) ?? '';
+                        final replyToReplyId =
+                            (reply['replyToReplyId'] as String?)?.trim() ?? '';
+                        final isNestedReply = replyToReplyId.isNotEmpty;
+                        final replyToUserName =
+                            (reply['replyToUserName'] as String?)?.trim() ?? '';
                         final createdAt = reply['createdAt'] as Timestamp?;
 
                         return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
+                          padding: EdgeInsets.only(
+                            left: isNestedReply ? 22 : 0,
+                            bottom: 10,
+                          ),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -2736,10 +2793,45 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                                             ),
                                         ],
                                       ),
+                                      if (replyToUserName.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Replying to $replyToUserName',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.grey.shade700,
+                                          ),
+                                        ),
+                                      ],
                                       const SizedBox(height: 4),
                                       Text(
                                         text,
                                         style: const TextStyle(fontSize: 13),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: TextButton(
+                                          onPressed: () => _startReplyTo(
+                                            replyId: replyId,
+                                            userId: replyUserId,
+                                            userName: userName,
+                                          ),
+                                          style: TextButton.styleFrom(
+                                            minimumSize: const Size(0, 28),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 2,
+                                            ),
+                                            tapTargetSize:
+                                                MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                          child: const Text(
+                                            'Reply',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2751,15 +2843,54 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                       }).toList(),
                     ),
                   ),
+                if (replyingToName.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECE4FF),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE6DAFF)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Replying to $replyingToName',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: _clearReplyTo,
+                          icon: const Icon(Icons.close, size: 18),
+                          splashRadius: 18,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 Row(
                   children: [
                     Expanded(
                       child: TextField(
                         controller: _replyController,
+                        focusNode: _replyFocusNode,
                         minLines: 1,
                         maxLines: 3,
                         decoration: InputDecoration(
-                          hintText: 'Write a reply...',
+                          hintText: replyingToName.isNotEmpty
+                              ? 'Reply to $replyingToName...'
+                              : 'Write a reply...',
                           filled: true,
                           fillColor: Colors.white,
                           contentPadding: const EdgeInsets.symmetric(
