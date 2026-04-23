@@ -2726,121 +2726,185 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                       border: Border.all(color: const Color(0xFFE6DAFF)),
                     ),
                     child: Column(
-                      children: replies.map((replyDoc) {
-                        final reply = replyDoc.data();
-                        final replyId = replyDoc.id;
-                        final replyUserId = (reply['userId'] as String?) ?? '';
-                        final userName =
-                            (reply['userName'] as String?) ?? 'Someone';
-                        final userPhotoUrl = ((reply['userPhotoUrl'] as String?) ??
-                                (reply['profilePicture'] as String?) ??
-                                '')
-                            .trim();
-                        final text = (reply['text'] as String?) ?? '';
-                        final replyToReplyId =
-                            (reply['replyToReplyId'] as String?)?.trim() ?? '';
-                        final isNestedReply = replyToReplyId.isNotEmpty;
-                        final replyToUserName =
-                            (reply['replyToUserName'] as String?)?.trim() ?? '';
-                        final createdAt = reply['createdAt'] as Timestamp?;
+                      children: (() {
+                        // Build parent -> children adjacency list (in createdAt order)
+                        final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>>
+                            byId = {
+                          for (final d in replies) d.id: d,
+                        };
+                        final Map<String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>
+                            childrenByParentId = {};
 
-                        return Padding(
-                          padding: EdgeInsets.only(
-                            left: isNestedReply ? 22 : 0,
-                            bottom: 10,
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _UserAvatar(
-                                userId: replyUserId,
-                                fallbackUrl: userPhotoUrl,
-                                radius: 14,
-                                iconSize: 14,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              userName,
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w700,
+                        for (final d in replies) {
+                          final data = d.data();
+                          final parentId =
+                              (data['replyToReplyId'] as String?)?.trim() ?? '';
+                          if (parentId.isEmpty) continue;
+                          (childrenByParentId[parentId] ??= []).add(d);
+                        }
+
+                        final topLevel = replies.where((d) {
+                          final parentId =
+                              (d.data()['replyToReplyId'] as String?)?.trim() ??
+                                  '';
+                          if (parentId.isEmpty) return true;
+                          // If parent isn't present (deleted / not loaded), treat as top-level.
+                          return !byId.containsKey(parentId);
+                        }).toList();
+
+                        Widget buildReplyTile(
+                          QueryDocumentSnapshot<Map<String, dynamic>> replyDoc, {
+                          required int depth,
+                        }) {
+                          final reply = replyDoc.data();
+                          final replyId = replyDoc.id;
+                          final replyUserId = (reply['userId'] as String?) ?? '';
+                          final userName =
+                              (reply['userName'] as String?) ?? 'Someone';
+                          final userPhotoUrl =
+                              ((reply['userPhotoUrl'] as String?) ??
+                                      (reply['profilePicture'] as String?) ??
+                                      '')
+                                  .trim();
+                          final text = (reply['text'] as String?) ?? '';
+                          final replyToUserName =
+                              (reply['replyToUserName'] as String?)?.trim() ??
+                                  '';
+                          final createdAt = reply['createdAt'] as Timestamp?;
+
+                          return Padding(
+                            padding: EdgeInsets.only(
+                              left: depth * 22.0,
+                              bottom: 10,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _UserAvatar(
+                                  userId: replyUserId,
+                                  fallbackUrl: userPhotoUrl,
+                                  radius: 14,
+                                  iconSize: 14,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                userName,
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
                                               ),
+                                            ),
+                                            if (createdAt != null)
+                                              Text(
+                                                _relativeTime(
+                                                    createdAt.toDate()),
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: Colors.grey.shade600,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        if (replyToUserName.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Replying to $replyToUserName',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.grey.shade700,
                                             ),
                                           ),
-                                          if (createdAt != null)
-                                            Text(
-                                              _relativeTime(
-                                                  createdAt.toDate()),
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color:
-                                                Colors.grey.shade600,
-                                              ),
-                                            ),
                                         ],
-                                      ),
-                                      if (replyToUserName.isNotEmpty) ...[
-                                        const SizedBox(height: 2),
+                                        const SizedBox(height: 4),
                                         Text(
-                                          'Replying to $replyToUserName',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                            color: Colors.grey.shade700,
+                                          text,
+                                          style: const TextStyle(fontSize: 13),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: TextButton(
+                                            onPressed: () => _startReplyTo(
+                                              replyId: replyId,
+                                              userId: replyUserId,
+                                              userName: userName,
+                                            ),
+                                            style: TextButton.styleFrom(
+                                              minimumSize: const Size(0, 28),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 2,
+                                              ),
+                                              tapTargetSize: MaterialTapTargetSize
+                                                  .shrinkWrap,
+                                            ),
+                                            child: const Text(
+                                              'Reply',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
                                           ),
                                         ),
                                       ],
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        text,
-                                        style: const TextStyle(fontSize: 13),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: TextButton(
-                                          onPressed: () => _startReplyTo(
-                                            replyId: replyId,
-                                            userId: replyUserId,
-                                            userName: userName,
-                                          ),
-                                          style: TextButton.styleFrom(
-                                            minimumSize: const Size(0, 28),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 2,
-                                            ),
-                                            tapTargetSize:
-                                                MaterialTapTargetSize.shrinkWrap,
-                                          ),
-                                          child: const Text(
-                                            'Reply',
-                                            style: TextStyle(fontSize: 12),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
+                              ],
+                            ),
+                          );
+                        }
+
+                        void buildThread(
+                          QueryDocumentSnapshot<Map<String, dynamic>> root, {
+                          required int depth,
+                          required Set<String> visited,
+                          required List<Widget> out,
+                        }) {
+                          if (visited.contains(root.id)) return;
+                          visited.add(root.id);
+
+                          out.add(buildReplyTile(root, depth: depth));
+
+                          final kids = childrenByParentId[root.id] ?? const [];
+                          for (final child in kids) {
+                            buildThread(
+                              child,
+                              depth: depth + 1,
+                              visited: visited,
+                              out: out,
+                            );
+                          }
+                        }
+
+                        final widgets = <Widget>[];
+                        final visited = <String>{};
+                        for (final root in topLevel) {
+                          buildThread(
+                            root,
+                            depth: 0,
+                            visited: visited,
+                            out: widgets,
+                          );
+                        }
+
+                        return widgets;
+                      })(),
                     ),
                   ),
                 if (replyingToName.isNotEmpty)
