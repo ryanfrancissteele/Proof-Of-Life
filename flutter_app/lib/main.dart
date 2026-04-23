@@ -5003,11 +5003,249 @@ class GroupFeedPage extends StatefulWidget {
 
 class _GroupFeedPageState extends State<GroupFeedPage> {
   final ScrollController _scrollController = ScrollController();
+  DateTime? _jumpToDate;
+  String? _jumpDateKey;
+
+  static const int _jumpPageSize = 40;
+  bool _jumpLoadingInitial = false;
+  bool _jumpLoadingNewer = false;
+  bool _jumpLoadingOlder = false;
+  bool _jumpHasMoreNewer = true;
+  bool _jumpHasMoreOlder = true;
+  Object? _jumpError;
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> _jumpDocs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
+
+  DateTime _startOfDay(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  DateTime _endOfDay(DateTime d) =>
+      DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+
+  String _formatShortDate(DateTime d) {
+    const months = [
+      '',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[d.month]} ${d.day}, ${d.year}';
+  }
+
+  Future<void> _pickJumpDate() async {
+    final now = DateTime.now();
+    final initial = _jumpToDate ?? now;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(initial.year, initial.month, initial.day),
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(now.year, now.month, now.day),
+      helpText: 'Jump to date',
+    );
+    if (picked == null) return;
+    if (!mounted) return;
+    setState(() {
+      _jumpToDate = picked;
+      _jumpDateKey = _dayKey(picked);
+    });
+    await _loadJumpInitial();
+    if (!mounted) return;
+    // Start slightly below the top so desktop scroll-up can reveal "newer" loads.
+    final target = _scrollController.hasClients ? 120.0 : 0.0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final max = _scrollController.position.maxScrollExtent;
+      _scrollController.jumpTo(target.clamp(0.0, max));
+    });
+  }
+
+  void _clearJumpDate() {
+    setState(() {
+      _jumpToDate = null;
+      _jumpDateKey = null;
+      _jumpDocs.clear();
+      _jumpError = null;
+    });
+    _scrollController.jumpTo(0);
+  }
+
+  Timestamp? _createdAtOf(QueryDocumentSnapshot<Map<String, dynamic>> d) {
+    final ts = d.data()['createdAt'];
+    return ts is Timestamp ? ts : null;
+  }
+
+  Future<void> _loadJumpInitial() async {
+    final date = _jumpToDate;
+    if (date == null) return;
+    if (_jumpLoadingInitial) return;
+
+    setState(() {
+      _jumpLoadingInitial = true;
+      _jumpError = null;
+    });
+
+    try {
+      final baseQuery = FirebaseFirestore.instance
+          .collection('posts')
+          .where('groupId', isEqualTo: widget.groupId);
+
+      // Start at the selected day by anchoring at end-of-day (so that day is included),
+      // but fetch a page of posts around that anchor (newest-first).
+      final snap = await baseQuery
+          .where(
+            'createdAt',
+            isLessThanOrEqualTo: Timestamp.fromDate(_endOfDay(date)),
+          )
+          .orderBy('createdAt', descending: true)
+          .limit(_jumpPageSize)
+          .get();
+
+      final docs = snap.docs;
+      setState(() {
+        _jumpDocs
+          ..clear()
+          ..addAll(docs);
+        _jumpHasMoreOlder = docs.length == _jumpPageSize;
+        _jumpHasMoreNewer = true; // there may be newer posts above the anchor
+      });
+    } catch (e) {
+      setState(() {
+        _jumpError = e;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _jumpLoadingInitial = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMoreOlder() async {
+    if (_jumpLoadingOlder || !_jumpHasMoreOlder) return;
+    if (_jumpDocs.isEmpty) return;
+
+    final oldestTs = _createdAtOf(_jumpDocs.last);
+    if (oldestTs == null) return;
+
+    setState(() {
+      _jumpLoadingOlder = true;
+    });
+
+    try {
+      final baseQuery = FirebaseFirestore.instance
+          .collection('posts')
+          .where('groupId', isEqualTo: widget.groupId);
+
+      final snap = await baseQuery
+          .where('createdAt', isLessThan: oldestTs)
+          .orderBy('createdAt', descending: true)
+          .limit(_jumpPageSize)
+          .get();
+
+      final docs = snap.docs;
+      setState(() {
+        _jumpDocs.addAll(docs);
+        _jumpHasMoreOlder = docs.length == _jumpPageSize;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _jumpLoadingOlder = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMoreNewer() async {
+    if (_jumpLoadingNewer || !_jumpHasMoreNewer) return;
+    if (_jumpDocs.isEmpty) return;
+
+    final newestTs = _createdAtOf(_jumpDocs.first);
+    if (newestTs == null) return;
+
+    setState(() {
+      _jumpLoadingNewer = true;
+    });
+
+    try {
+      final baseQuery = FirebaseFirestore.instance
+          .collection('posts')
+          .where('groupId', isEqualTo: widget.groupId);
+
+      final snap = await baseQuery
+          .where('createdAt', isGreaterThan: newestTs)
+          .orderBy('createdAt', descending: false)
+          .limit(_jumpPageSize)
+          .get();
+
+      final docsAsc = snap.docs;
+      final docsDesc = docsAsc.reversed.toList();
+
+      final hadClients = _scrollController.hasClients;
+      final beforeOffset = hadClients ? _scrollController.offset : 0.0;
+      final nearTop = hadClients && beforeOffset <= 140;
+
+      setState(() {
+        _jumpDocs.insertAll(0, docsDesc);
+        _jumpHasMoreNewer = docsAsc.length == _jumpPageSize;
+      });
+
+      // On desktop, if you're already at the very top, prepend won't create any
+      // "scrollable" space above. Nudge the offset down a bit to preserve the
+      // feeling that you can continue scrolling up for more.
+      if (nearTop) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scrollController.hasClients) return;
+          final max = _scrollController.position.maxScrollExtent;
+          _scrollController.jumpTo((beforeOffset + 260).clamp(0.0, max));
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _jumpLoadingNewer = false;
+        });
+      }
+    }
+  }
+
+  void _onScroll() {
+    if (_jumpToDate == null) return;
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (!pos.hasPixels || !pos.hasContentDimensions) return;
+
+    // Near top => load newer
+    if (pos.pixels <= 220) {
+      unawaited(_loadMoreNewer());
+    }
+    // Near bottom => load older
+    if (pos.pixels >= pos.maxScrollExtent - 260) {
+      unawaited(_loadMoreOlder());
+    }
   }
 
   String _formatDayHeader(DateTime date) {
@@ -5056,11 +5294,11 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
         .collection('groups')
         .doc(widget.groupId)
         .snapshots();
-    final feedStream = FirebaseFirestore.instance
+    final baseQuery = FirebaseFirestore.instance
         .collection('posts')
-        .where('groupId', isEqualTo: widget.groupId)
-        .orderBy('createdAt', descending: true)
-        .snapshots();
+        .where('groupId', isEqualTo: widget.groupId);
+    final feedQuery = baseQuery.orderBy('createdAt', descending: true);
+    final feedStream = feedQuery.snapshots();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -5075,6 +5313,13 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
             color: Color(0xFF1D123D),
           ),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Jump to date',
+            onPressed: _pickJumpDate,
+            icon: const Icon(Icons.calendar_month_outlined),
+          ),
+        ],
       ),
       body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: groupStream,
@@ -5087,6 +5332,414 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
           return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: feedStream,
             builder: (context, snapshot) {
+              // If we're in "jump" mode, we render from a paged list that can load
+              // both newer and older posts around the selected date.
+              if (_jumpToDate != null) {
+                final jumpBannerDate = _jumpToDate!;
+
+                if (_jumpDateKey != _dayKey(jumpBannerDate) &&
+                    !_jumpLoadingInitial) {
+                  // Safety: if state somehow desynced, reload.
+                  unawaited(_loadJumpInitial());
+                }
+
+                if (_jumpLoadingInitial && _jumpDocs.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                if (_jumpError != null && _jumpDocs.isEmpty) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Could not load the group feed for that date.\n$_jumpError',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+
+                final docs = _jumpDocs;
+
+                if (docs.isEmpty) {
+                  return Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFECE4FF),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFFE6DAFF)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Showing from ${_formatShortDate(jumpBannerDate)}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF1D123D),
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _clearJumpDate,
+                                child: const Text('Clear'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'No posts found on or before ${_formatShortDate(jumpBannerDate)}.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }
+
+                // Group by day (same as the stream version)
+                final orderedDocs = docs.toList();
+                final groupedPosts =
+                    <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+                final orderedDays = <String>[];
+
+                for (final doc in orderedDocs) {
+                  final data = doc.data();
+                  final timestamp = data['createdAt'] as Timestamp?;
+                  if (timestamp == null) continue;
+
+                  final date = timestamp.toDate();
+                  final dayKey = '${date.year}-${date.month}-${date.day}';
+
+                  if (!groupedPosts.containsKey(dayKey)) {
+                    groupedPosts[dayKey] = [];
+                    orderedDays.add(dayKey);
+                  }
+
+                  groupedPosts[dayKey]!.add(doc);
+                }
+
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECE4FF),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE6DAFF)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Showing from ${_formatShortDate(jumpBannerDate)}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF1D123D),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (_jumpLoadingNewer || _jumpLoadingOlder)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              ),
+                            TextButton(
+                              onPressed: _clearJumpDate,
+                              child: const Text('Clear'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.keyboard_arrow_up,
+                            size: 18,
+                            color: Colors.grey.shade700,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Scroll up for newer posts',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                        itemCount: orderedDays.length,
+                        itemBuilder: (context, index) {
+                          final dayKey = orderedDays[index];
+                          final dayPosts = groupedPosts[dayKey]!;
+                          final firstTimestamp =
+                              dayPosts.first.data()['createdAt'] as Timestamp;
+                          final dayDate = firstTimestamp.toDate();
+
+                          final dayPrompt =
+                              dayPosts.first.data()['prompt'] as String? ?? '';
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(height: 20),
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 14),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xFFB57CFF),
+                                      Color(0xFF8C6CFF)
+                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  ),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _formatDayHeader(dayDate),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white70,
+                                        letterSpacing: 0.5,
+                                      ),
+                                    ),
+                                    if (dayPrompt.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        dayPrompt,
+                                        style: const TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              ...dayPosts.map((postDoc) {
+                                final post = postDoc.data();
+                                final postId = postDoc.id;
+                                final postUserId =
+                                    (post['userId'] as String?) ?? '';
+                                final userName =
+                                    (post['userName'] as String?) ?? 'Unknown user';
+                                final userPhotoUrl =
+                                    (post['userPhotoUrl'] as String?) ?? '';
+                                final caption = (post['caption'] as String?) ?? '';
+                                final imageUrl = (post['imageUrl'] as String?) ?? '';
+                                final timestamp =
+                                    post['createdAt'] as Timestamp?;
+                                final postedAt = timestamp?.toDate();
+                                final isOwn =
+                                    postUserId == widget.session.userId;
+                                final postOwnerId =
+                                    post['userId'] as String? ?? '';
+                                final likeCount = (post['likeCount'] as int?) ?? 0;
+                                final likedBy = List<String>.from(
+                                    (post['likedBy'] as List?) ?? []);
+                                final isLiked =
+                                    likedBy.contains(widget.session.userId);
+                                final isOwnPost =
+                                    postOwnerId == widget.session.userId;
+                                final canDeletePost = isOwn || isLeader;
+
+                                return Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(24),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.fromLTRB(16, 14, 8, 10),
+                                        child: Row(
+                                          children: [
+                                            _UserAvatar(
+                                              userId: postUserId,
+                                              fallbackUrl: userPhotoUrl,
+                                              radius: 18,
+                                              iconSize: 18,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    userName,
+                                                    style: const TextStyle(
+                                                      fontSize: 15,
+                                                      fontWeight: FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                  if (postedAt != null)
+                                                    Text(
+                                                      _formatTime(postedAt),
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.grey.shade600,
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                            if (canDeletePost)
+                                              IconButton(
+                                                icon: const Icon(
+                                                    Icons.delete_outline, size: 20),
+                                                color: Colors.grey.shade500,
+                                                tooltip: 'Delete post',
+                                                onPressed: () async {
+                                                  await FirebaseFirestore.instance
+                                                      .collection('posts')
+                                                      .doc(postId)
+                                                      .delete();
+                                                },
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (imageUrl.isNotEmpty)
+                                        ClipRRect(
+                                          borderRadius: const BorderRadius.vertical(
+                                              bottom: Radius.zero),
+                                          child: Image.network(
+                                            imageUrl,
+                                            width: double.infinity,
+                                            fit: BoxFit.cover,
+                                            errorBuilder:
+                                                (context, error, stackTrace) {
+                                              return Container(
+                                                height: 180,
+                                                color: const Color(0xFFF1EBFF),
+                                                alignment: Alignment.center,
+                                                child: const Text(
+                                                    'Could not load image'),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      if (caption.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              16, 10, 16, 14),
+                                          child: Text(
+                                            caption,
+                                            style: const TextStyle(fontSize: 14),
+                                          ),
+                                        )
+                                      else
+                                        const SizedBox(height: 8),
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                                        child: Row(
+                                          children: [
+                                            IconButton(
+                                              onPressed: isOwnPost
+                                                  ? null
+                                                  : () => toggleLikeOnPost(
+                                                        postId: postId,
+                                                        currentUserId: widget
+                                                            .session.userId,
+                                                      ),
+                                              icon: Icon(
+                                                isLiked
+                                                    ? Icons.favorite
+                                                    : Icons.favorite_border,
+                                                color: isLiked
+                                                    ? Colors.redAccent
+                                                    : Colors.grey.shade700,
+                                              ),
+                                            ),
+                                            Text(
+                                              '$likeCount',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: Colors.grey.shade700,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              likeCount == 1 ? 'like' : 'likes',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                color: Colors.grey.shade700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      PostRepliesSection(
+                                        postId: postId,
+                                        session: widget.session,
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              }
+
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return const Center(child: CircularProgressIndicator());
               }
@@ -5135,11 +5788,51 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 groupedPosts[dayKey]!.add(doc);
               }
 
-              return ListView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            itemCount: orderedDays.length,
-            itemBuilder: (context, index) {
+              final jumpBannerDate = _jumpToDate;
+
+              return Column(
+                children: [
+                  if (jumpBannerDate != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECE4FF),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE6DAFF)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Showing from ${_formatShortDate(jumpBannerDate)}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF1D123D),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _clearJumpDate,
+                              child: const Text('Clear'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                      itemCount: orderedDays.length,
+                      itemBuilder: (context, index) {
               final dayKey = orderedDays[index];
               final dayPosts = groupedPosts[dayKey]!;
               final firstTimestamp =
@@ -5384,6 +6077,9 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 ],
               );
             },
+                    ),
+                  ),
+                ],
               );
             },
           );
@@ -5796,13 +6492,254 @@ class _CreatePostPageState extends State<CreatePostPage> {
   }
 }
 
-class PersonalFeedPage extends StatelessWidget {
+class PersonalFeedPage extends StatefulWidget {
   final AppSession session;
 
   const PersonalFeedPage({
     super.key,
     required this.session,
   });
+
+  @override
+  State<PersonalFeedPage> createState() => _PersonalFeedPageState();
+}
+
+class _PersonalFeedPageState extends State<PersonalFeedPage> {
+  final ScrollController _scrollController = ScrollController();
+  DateTime? _jumpToDate;
+  String? _jumpDateKey;
+
+  static const int _jumpPageSize = 40;
+  bool _jumpLoadingInitial = false;
+  bool _jumpLoadingNewer = false;
+  bool _jumpLoadingOlder = false;
+  bool _jumpHasMoreNewer = true;
+  bool _jumpHasMoreOlder = true;
+  Object? _jumpError;
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> _jumpDocs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
+
+  DateTime _endOfDay(DateTime d) =>
+      DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+
+  String _formatShortDate(DateTime d) {
+    const months = [
+      '',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[d.month]} ${d.day}, ${d.year}';
+  }
+
+  Future<void> _pickJumpDate() async {
+    final now = DateTime.now();
+    final initial = _jumpToDate ?? now;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(initial.year, initial.month, initial.day),
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(now.year, now.month, now.day),
+      helpText: 'Jump to date',
+    );
+    if (picked == null) return;
+    if (!mounted) return;
+    setState(() {
+      _jumpToDate = picked;
+      _jumpDateKey = _dayKey(picked);
+    });
+    await _loadJumpInitial();
+    if (!mounted) return;
+    final target = _scrollController.hasClients ? 120.0 : 0.0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final max = _scrollController.position.maxScrollExtent;
+      _scrollController.jumpTo(target.clamp(0.0, max));
+    });
+  }
+
+  void _clearJumpDate() {
+    setState(() {
+      _jumpToDate = null;
+      _jumpDateKey = null;
+      _jumpDocs.clear();
+      _jumpError = null;
+    });
+    _scrollController.jumpTo(0);
+  }
+
+  Timestamp? _createdAtOf(QueryDocumentSnapshot<Map<String, dynamic>> d) {
+    final ts = d.data()['createdAt'];
+    return ts is Timestamp ? ts : null;
+  }
+
+  Future<void> _loadJumpInitial() async {
+    final date = _jumpToDate;
+    if (date == null) return;
+    if (_jumpLoadingInitial) return;
+
+    setState(() {
+      _jumpLoadingInitial = true;
+      _jumpError = null;
+    });
+
+    try {
+      final baseQuery = FirebaseFirestore.instance
+          .collection('posts')
+          .where('userId', isEqualTo: widget.session.userId);
+
+      final snap = await baseQuery
+          .where(
+            'createdAt',
+            isLessThanOrEqualTo: Timestamp.fromDate(_endOfDay(date)),
+          )
+          .orderBy('createdAt', descending: true)
+          .limit(_jumpPageSize)
+          .get();
+
+      final docs = snap.docs;
+      setState(() {
+        _jumpDocs
+          ..clear()
+          ..addAll(docs);
+        _jumpHasMoreOlder = docs.length == _jumpPageSize;
+        _jumpHasMoreNewer = true;
+      });
+    } catch (e) {
+      setState(() {
+        _jumpError = e;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _jumpLoadingInitial = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMoreOlder() async {
+    if (_jumpLoadingOlder || !_jumpHasMoreOlder) return;
+    if (_jumpDocs.isEmpty) return;
+
+    final oldestTs = _createdAtOf(_jumpDocs.last);
+    if (oldestTs == null) return;
+
+    setState(() {
+      _jumpLoadingOlder = true;
+    });
+
+    try {
+      final baseQuery = FirebaseFirestore.instance
+          .collection('posts')
+          .where('userId', isEqualTo: widget.session.userId);
+
+      final snap = await baseQuery
+          .where('createdAt', isLessThan: oldestTs)
+          .orderBy('createdAt', descending: true)
+          .limit(_jumpPageSize)
+          .get();
+
+      final docs = snap.docs;
+      setState(() {
+        _jumpDocs.addAll(docs);
+        _jumpHasMoreOlder = docs.length == _jumpPageSize;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _jumpLoadingOlder = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMoreNewer() async {
+    if (_jumpLoadingNewer || !_jumpHasMoreNewer) return;
+    if (_jumpDocs.isEmpty) return;
+
+    final newestTs = _createdAtOf(_jumpDocs.first);
+    if (newestTs == null) return;
+
+    setState(() {
+      _jumpLoadingNewer = true;
+    });
+
+    try {
+      final baseQuery = FirebaseFirestore.instance
+          .collection('posts')
+          .where('userId', isEqualTo: widget.session.userId);
+
+      final snap = await baseQuery
+          .where('createdAt', isGreaterThan: newestTs)
+          .orderBy('createdAt', descending: false)
+          .limit(_jumpPageSize)
+          .get();
+
+      final docsAsc = snap.docs;
+      final docsDesc = docsAsc.reversed.toList();
+
+      final hadClients = _scrollController.hasClients;
+      final beforeOffset = hadClients ? _scrollController.offset : 0.0;
+      final nearTop = hadClients && beforeOffset <= 140;
+
+      setState(() {
+        _jumpDocs.insertAll(0, docsDesc);
+        _jumpHasMoreNewer = docsAsc.length == _jumpPageSize;
+      });
+
+      if (nearTop) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scrollController.hasClients) return;
+          final max = _scrollController.position.maxScrollExtent;
+          _scrollController.jumpTo((beforeOffset + 260).clamp(0.0, max));
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _jumpLoadingNewer = false;
+        });
+      }
+    }
+  }
+
+  void _onScroll() {
+    if (_jumpToDate == null) return;
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (!pos.hasPixels || !pos.hasContentDimensions) return;
+
+    if (pos.pixels <= 220) {
+      unawaited(_loadMoreNewer());
+    }
+    if (pos.pixels >= pos.maxScrollExtent - 260) {
+      unawaited(_loadMoreOlder());
+    }
+  }
 
   String _formatDayHeader(DateTime date) {
     final now = DateTime.now();
@@ -5845,11 +6782,11 @@ class PersonalFeedPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final personalFeedStream = FirebaseFirestore.instance
+    final baseQuery = FirebaseFirestore.instance
         .collection('posts')
-        .where('userId', isEqualTo: session.userId)
-        .orderBy('createdAt', descending: true)
-        .snapshots();
+        .where('userId', isEqualTo: widget.session.userId)
+        .orderBy('createdAt', descending: true);
+    final personalFeedStream = baseQuery.snapshots();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -5864,10 +6801,341 @@ class PersonalFeedPage extends StatelessWidget {
             color: Color(0xFF1D123D),
           ),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Jump to date',
+            onPressed: _pickJumpDate,
+            icon: const Icon(Icons.calendar_month_outlined),
+          ),
+        ],
       ),
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: personalFeedStream,
         builder: (context, snapshot) {
+          if (_jumpToDate != null) {
+            final jumpBannerDate = _jumpToDate!;
+
+            if (_jumpDateKey != _dayKey(jumpBannerDate) &&
+                !_jumpLoadingInitial) {
+              unawaited(_loadJumpInitial());
+            }
+
+            if (_jumpLoadingInitial && _jumpDocs.isEmpty) {
+              return const Center(child: CircularProgressIndicator());
+            }
+
+            if (_jumpError != null && _jumpDocs.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Could not load your personal feed for that date.\n$_jumpError',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+
+            final docs = _jumpDocs;
+
+            if (docs.isEmpty) {
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECE4FF),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE6DAFF)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Showing from ${_formatShortDate(jumpBannerDate)}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1D123D),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _clearJumpDate,
+                            child: const Text('Clear'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          'No posts found on or before ${_formatShortDate(jumpBannerDate)}.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            final groupedPosts =
+                <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+            final orderedDays = <String>[];
+
+            for (final doc in docs) {
+              final data = doc.data();
+              final timestamp = data['createdAt'] as Timestamp?;
+              if (timestamp == null) continue;
+
+              final date = timestamp.toDate();
+              final dayKey = '${date.year}-${date.month}-${date.day}';
+
+              if (!groupedPosts.containsKey(dayKey)) {
+                groupedPosts[dayKey] = [];
+                orderedDays.add(dayKey);
+              }
+
+              groupedPosts[dayKey]!.add(doc);
+            }
+
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECE4FF),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE6DAFF)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Showing from ${_formatShortDate(jumpBannerDate)}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF1D123D),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (_jumpLoadingNewer || _jumpLoadingOlder)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        TextButton(
+                          onPressed: _clearJumpDate,
+                          child: const Text('Clear'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    itemCount: orderedDays.length,
+                    itemBuilder: (context, index) {
+                      final dayKey = orderedDays[index];
+                      final dayPosts = groupedPosts[dayKey]!;
+                      final firstTimestamp =
+                          dayPosts.first.data()['createdAt'] as Timestamp;
+                      final dayDate = firstTimestamp.toDate();
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 12),
+                          Text(
+                            _formatDayHeader(dayDate),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF1D123D),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          ...dayPosts.map((postDoc) {
+                            final post = postDoc.data();
+                            final groupName =
+                                (post['groupName'] as String?) ?? 'Unknown group';
+                            final caption = (post['caption'] as String?) ?? '';
+                            final imageUrl = (post['imageUrl'] as String?) ?? '';
+                            final prompt = (post['prompt'] as String?) ?? '';
+                            final timestamp = post['createdAt'] as Timestamp?;
+                            final postedAt = timestamp?.toDate();
+                            final postId = postDoc.id;
+                            final postOwnerId = post['userId'] as String? ?? '';
+                            final likeCount = (post['likeCount'] as int?) ?? 0;
+                            final likedBy =
+                                List<String>.from((post['likedBy'] as List?) ?? []);
+                            final isLiked =
+                                likedBy.contains(widget.session.userId);
+                            final isOwnPost =
+                                postOwnerId == widget.session.userId;
+
+                            return Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(color: const Color(0xFFE6DAFF)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          groupName,
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF6D4AFF),
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      if (postedAt != null)
+                                        Text(
+                                          _formatTime(postedAt),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey.shade700,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  if (prompt.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      prompt,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.grey.shade800,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 12),
+                                  if (caption.isNotEmpty)
+                                    Text(
+                                      caption,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        height: 1.3,
+                                        color: Color(0xFF1D123D),
+                                      ),
+                                    ),
+                                  if (caption.isNotEmpty)
+                                    const SizedBox(height: 12),
+                                  if (imageUrl.isNotEmpty)
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(20),
+                                      child: Image.network(
+                                        imageUrl,
+                                        width: double.infinity,
+                                        height: 240,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                  if (imageUrl.isNotEmpty)
+                                    const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      IconButton(
+                                        onPressed: isOwnPost
+                                            ? null
+                                            : () => toggleLikeOnPost(
+                                                  postId: postId,
+                                                  currentUserId:
+                                                      widget.session.userId,
+                                                ),
+                                        icon: Icon(
+                                          isLiked
+                                              ? Icons.favorite
+                                              : Icons.favorite_border,
+                                          color: isLiked
+                                              ? Colors.redAccent
+                                              : Colors.grey.shade700,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$likeCount',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        likeCount == 1 ? 'like' : 'likes',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (isOwnPost)
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TextButton(
+                                        onPressed: () async {
+                                          await FirebaseFirestore.instance
+                                              .collection('posts')
+                                              .doc(postId)
+                                              .delete();
+                                        },
+                                        child: const Text(
+                                          'Delete',
+                                          style: TextStyle(color: Colors.red),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          }
+
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -5918,10 +7186,74 @@ class PersonalFeedPage extends StatelessWidget {
             groupedPosts[dayKey]!.add(doc);
           }
 
-          return ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            itemCount: orderedDays.length,
-            itemBuilder: (context, index) {
+          final jumpBannerDate = _jumpToDate;
+
+          return Column(
+            children: [
+              if (jumpBannerDate != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECE4FF),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE6DAFF)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Showing from ${_formatShortDate(jumpBannerDate)}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF1D123D),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _clearJumpDate,
+                          child: const Text('Clear'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (jumpBannerDate != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.keyboard_arrow_up,
+                        size: 18,
+                        color: Colors.grey.shade700,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Scroll up for newer posts',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  itemCount: orderedDays.length,
+                  itemBuilder: (context, index) {
               final dayKey = orderedDays[index];
               final dayPosts = groupedPosts[dayKey]!;
               final firstTimestamp =
@@ -5955,8 +7287,8 @@ class PersonalFeedPage extends StatelessWidget {
                     final likeCount = (post['likeCount'] as int?) ?? 0;
                     final likedBy =
                         List<String>.from((post['likedBy'] as List?) ?? []);
-                    final isLiked = likedBy.contains(session.userId);
-                    final isOwnPost = postOwnerId == session.userId;
+                    final isLiked = likedBy.contains(widget.session.userId);
+                    final isOwnPost = postOwnerId == widget.session.userId;
 
                     return Container(
                       width: double.infinity,
@@ -6041,9 +7373,9 @@ class PersonalFeedPage extends StatelessWidget {
                                 onPressed: isOwnPost
                                     ? null
                                     : () => toggleLikeOnPost(
-                                  postId: postId,
-                                  currentUserId: session.userId,
-                                ),
+                                          postId: postId,
+                                          currentUserId: widget.session.userId,
+                                        ),
                                 icon: Icon(
                                   isLiked ? Icons.favorite : Icons.favorite_border,
                                   color: isLiked ? Colors.redAccent : Colors.grey.shade700,
@@ -6070,7 +7402,7 @@ class PersonalFeedPage extends StatelessWidget {
 
                           PostRepliesSection(
                             postId: postId,
-                            session: session,
+                            session: widget.session,
                           ),
                         ],
                       ),
@@ -6079,6 +7411,9 @@ class PersonalFeedPage extends StatelessWidget {
                 ],
               );
             },
+                ),
+              ),
+            ],
           );
         },
       ),
