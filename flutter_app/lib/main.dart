@@ -113,6 +113,22 @@ class NotificationService {
     );
   }
 
+  Future<List<String>> _filterMutedMembers(
+      String groupId, List<String> memberIds) async {
+    if (memberIds.isEmpty) return memberIds;
+    final docs = await Future.wait(
+      memberIds.map(
+        (id) => FirebaseFirestore.instance.collection('users').doc(id).get(),
+      ),
+    );
+    return [
+      for (var i = 0; i < memberIds.length; i++)
+        if (!((docs[i].data()?['mutedGroups'] as List?)?.contains(groupId) ??
+            false))
+          memberIds[i]
+    ];
+  }
+
   Future<void> writeJoinNotifications({
     required String joiningUserId,
     required String joiningUserName,
@@ -121,9 +137,11 @@ class NotificationService {
     required List<String> existingMemberIds,
   }) async {
     if (existingMemberIds.isEmpty) return;
+    final recipients = await _filterMutedMembers(groupId, existingMemberIds);
+    if (recipients.isEmpty) return;
     final batch = FirebaseFirestore.instance.batch();
     final col = FirebaseFirestore.instance.collection('notifications');
-    for (final memberId in existingMemberIds) {
+    for (final memberId in recipients) {
       if (memberId == joiningUserId) continue;
       final doc = col.doc();
       batch.set(doc, {
@@ -134,6 +152,7 @@ class NotificationService {
         'groupId': groupId,
         'groupName': groupName,
         'read': false,
+        'pushed': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
@@ -150,11 +169,13 @@ class NotificationService {
     required List<String> memberIds,
   }) async {
     if (memberIds.isEmpty) return;
+    final recipients = await _filterMutedMembers(groupId, memberIds);
+    if (recipients.isEmpty) return;
     final batch = FirebaseFirestore.instance.batch();
     final col = FirebaseFirestore.instance.collection('notifications');
     final preview =
         caption.length > 60 ? '${caption.substring(0, 60)}\u2026' : caption;
-    for (final memberId in memberIds) {
+    for (final memberId in recipients) {
       if (memberId == postingUserId) continue;
       final doc = col.doc();
       batch.set(doc, {
@@ -167,6 +188,7 @@ class NotificationService {
         'postId': postId,
         'postCaption': preview,
         'read': false,
+        'pushed': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
@@ -215,6 +237,8 @@ class NotificationService {
     required String groupId,
     required String groupName,
   }) async {
+    final recipients = await _filterMutedMembers(groupId, [newLeaderUserId]);
+    if (recipients.isEmpty) return;
     await FirebaseFirestore.instance.collection('notifications').add({
       'toUserId': newLeaderUserId,
       'fromUserId': fromUserId,
@@ -223,6 +247,7 @@ class NotificationService {
       'groupId': groupId,
       'groupName': groupName,
       'read': false,
+      'pushed': false,
       'createdAt': FieldValue.serverTimestamp(),
     });
   }
@@ -235,9 +260,11 @@ class NotificationService {
     required List<String> remainingMemberIds,
   }) async {
     if (remainingMemberIds.isEmpty) return;
+    final recipients = await _filterMutedMembers(groupId, remainingMemberIds);
+    if (recipients.isEmpty) return;
     final batch = FirebaseFirestore.instance.batch();
     final col = FirebaseFirestore.instance.collection('notifications');
-    for (final memberId in remainingMemberIds) {
+    for (final memberId in recipients) {
       if (memberId == leavingUserId) continue;
       final doc = col.doc();
       batch.set(doc, {
@@ -248,6 +275,7 @@ class NotificationService {
         'groupId': groupId,
         'groupName': groupName,
         'read': false,
+        'pushed': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
@@ -4830,6 +4858,72 @@ class GroupDetailPage extends StatefulWidget {
                       ),
                     ],
                     const SizedBox(height: 24),
+                    StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                      stream: FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(session.userId)
+                          .snapshots(),
+                      builder: (context, userSnap) {
+                        final mutedRaw =
+                            userSnap.data?.data()?['mutedGroups'];
+                        final isMuted = (mutedRaw is List)
+                            ? mutedRaw.contains(groupId)
+                            : false;
+                        return SizedBox(
+                          width: double.infinity,
+                          height: 52,
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final userRef = FirebaseFirestore.instance
+                                  .collection('users')
+                                  .doc(session.userId);
+                              if (isMuted) {
+                                await userRef.set(
+                                  {
+                                    'mutedGroups':
+                                        FieldValue.arrayRemove([groupId])
+                                  },
+                                  SetOptions(merge: true),
+                                );
+                              } else {
+                                await userRef.set(
+                                  {
+                                    'mutedGroups':
+                                        FieldValue.arrayUnion([groupId])
+                                  },
+                                  SetOptions(merge: true),
+                                );
+                              }
+                            },
+                            icon: Icon(
+                              isMuted
+                                  ? Icons.notifications_off_outlined
+                                  : Icons.notifications_outlined,
+                            ),
+                            label: Text(
+                              isMuted
+                                  ? 'Unmute notifications'
+                                  : 'Mute notifications',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF8C6CFF),
+                              side: const BorderSide(
+                                color: Color(0xFF8C6CFF),
+                                width: 1.4,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(26),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
                       height: 52,
