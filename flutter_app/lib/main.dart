@@ -4175,6 +4175,29 @@ class GroupDetailPage extends StatefulWidget {
                               );
                             },
                           ),
+                          Builder(builder: (_) {
+                            final effective = _effectiveStreak(
+                              groupData['groupStreak'] as int?,
+                              groupData['lastGroupStreakDate'] as String?,
+                            );
+                            if (effective == 0) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Row(
+                                children: [
+                                  _streakBadge(effective, dark: false),
+                                  const SizedBox(width: 6),
+                                  const Text(
+                                    'Group streak',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
                           const SizedBox(height: 16),
                           SizedBox(
                             height: 44,
@@ -4379,6 +4402,17 @@ class GroupDetailPage extends StatefulWidget {
                                                 ),
                                               ),
                                             ],
+                                            Builder(builder: (_) {
+                                              final effective = _effectiveStreak(
+                                                memberData['personalStreak'] as int?,
+                                                memberData['lastPersonalPostDate'] as String?,
+                                              );
+                                              if (effective == 0) return const SizedBox.shrink();
+                                              return Padding(
+                                                padding: const EdgeInsets.only(top: 2),
+                                                child: _streakBadge(effective),
+                                              );
+                                            }),
                                           ],
                                         ),
                                       ),
@@ -4943,9 +4977,39 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
               return ListView.builder(
             controller: _scrollController,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            itemCount: orderedDays.length,
+            itemCount: orderedDays.length + 1,
             itemBuilder: (context, index) {
-              final dayKey = orderedDays[index];
+              // Index 0 is the streak header; shift all day items by 1
+              if (index == 0) {
+                final effective = _effectiveStreak(
+                  groupData?['groupStreak'] as int?,
+                  groupData?['lastGroupStreakDate'] as String?,
+                );
+                return Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.bolt, size: 20, color: Color(0xFFFFB300)),
+                      const SizedBox(width: 4),
+                      Text(
+                        effective > 0
+                            ? '$effective day streak'
+                            : 'No active streak',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: effective > 0
+                              ? const Color(0xFFFFB300)
+                              : Colors.grey.shade500,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              final dayKey = orderedDays[index - 1];
               final dayPosts = groupedPosts[dayKey]!;
               final firstTimestamp =
                   dayPosts.first.data()['createdAt'] as Timestamp;
@@ -5198,6 +5262,131 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
   }
 }
 
+// ─── Streak helpers (top-level) ───────────────────────────────────────────
+
+DateTime _parseDateKey(String key) {
+  final parts = key.split('-');
+  return DateTime(int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
+}
+
+String _dateKey(DateTime date) {
+  final m = date.month.toString().padLeft(2, '0');
+  final d = date.day.toString().padLeft(2, '0');
+  return '${date.year}-$m-$d';
+}
+
+bool _isConsecutiveDay(String earlier, String later) {
+  final a = _parseDateKey(earlier);
+  final b = _parseDateKey(later);
+  final diff = DateTime(b.year, b.month, b.day)
+      .difference(DateTime(a.year, a.month, a.day))
+      .inDays;
+  return diff == 1;
+}
+
+/// Returns the effective streak to display, accounting for lazy reset.
+/// Returns 0 if lastDate is more than 1 day ago (streak broken).
+int _effectiveStreak(int? storedStreak, String? lastDate) {
+  if (storedStreak == null || lastDate == null) return 0;
+  final today = _dateKey(DateTime.now());
+  if (lastDate == today) return storedStreak;
+  if (_isConsecutiveDay(lastDate, today)) return storedStreak; // yesterday — still alive
+  return 0;
+}
+
+/// Updates the user's personal streak after a successful post.
+Future<void> _updatePersonalStreak(String userId) async {
+  final today = _dateKey(DateTime.now());
+  final ref = FirebaseFirestore.instance.collection('users').doc(userId);
+  final snap = await ref.get();
+  final data = snap.data() ?? {};
+
+  final lastDate = data['lastPersonalPostDate'] as String?;
+  final currentStreak = (data['personalStreak'] as int?) ?? 0;
+
+  if (lastDate == today) return; // already counted today
+
+  final int newStreak;
+  if (lastDate != null && _isConsecutiveDay(lastDate, today)) {
+    newStreak = currentStreak + 1;
+  } else {
+    newStreak = 1; // first post or gap
+  }
+
+  await ref.set({
+    'personalStreak': newStreak,
+    'lastPersonalPostDate': today,
+  }, SetOptions(merge: true));
+}
+
+/// Updates the group streak if every member has posted today.
+Future<void> _updateGroupStreak(String groupId) async {
+  final today = _dateKey(DateTime.now());
+
+  final membersSnap = await FirebaseFirestore.instance
+      .collection('users')
+      .where('groups', arrayContains: groupId)
+      .get();
+
+  if (membersSnap.docs.isEmpty) return;
+
+  for (final memberDoc in membersSnap.docs) {
+    final postSnap = await FirebaseFirestore.instance
+        .collection('posts')
+        .where('groupId', isEqualTo: groupId)
+        .where('userId', isEqualTo: memberDoc.id)
+        .where('promptDate', isEqualTo: today)
+        .limit(1)
+        .get();
+    if (postSnap.docs.isEmpty) return; // not everyone has posted yet
+  }
+
+  // All members posted today — update group streak
+  final groupRef = FirebaseFirestore.instance.collection('groups').doc(groupId);
+  final groupSnap = await groupRef.get();
+  final gData = groupSnap.data() ?? {};
+
+  final lastDate = gData['lastGroupStreakDate'] as String?;
+  final currentStreak = (gData['groupStreak'] as int?) ?? 0;
+
+  if (lastDate == today) return; // already updated today
+
+  final int newStreak;
+  if (lastDate != null && _isConsecutiveDay(lastDate, today)) {
+    newStreak = currentStreak + 1;
+  } else {
+    newStreak = 1;
+  }
+
+  await groupRef.set({
+    'groupStreak': newStreak,
+    'lastGroupStreakDate': today,
+  }, SetOptions(merge: true));
+}
+
+/// Minimal energetic streak badge. Returns SizedBox.shrink() when count is 0.
+Widget _streakBadge(int count, {bool dark = true}) {
+  if (count == 0) return const SizedBox.shrink();
+  final textColor = dark ? const Color(0xFF1D123D) : Colors.white;
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const Icon(Icons.bolt, size: 16, color: Color(0xFFFFB300)),
+      const SizedBox(width: 2),
+      Text(
+        '$count',
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: textColor,
+        ),
+      ),
+    ],
+  );
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+
 class CreatePostPage extends StatefulWidget {
   final String groupId;
   final String groupName;
@@ -5342,6 +5531,14 @@ class _CreatePostPageState extends State<CreatePostPage> {
         'likedBy': <String>[],
         'createdAt': FieldValue.serverTimestamp(),
       });
+
+      // Update personal and group streaks (best-effort, never blocks the post)
+      unawaited(() async {
+        try {
+          await _updatePersonalStreak(widget.session.userId);
+          await _updateGroupStreak(widget.groupId);
+        } catch (_) {}
+      }());
 
       // Fan out in-app notifications to group members (best-effort)
       unawaited(() async {
@@ -6430,6 +6627,79 @@ class _ProfilePageState extends State<ProfilePage> {
                                 ),
                               );
                             },
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Container(
+                            height: 110,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(24),
+                              gradient: const LinearGradient(
+                                colors: [
+                                  Color(0xFFFFF8E1),
+                                  Color(0xFFFFF3CD),
+                                ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Builder(builder: (_) {
+                                  final effective = _effectiveStreak(
+                                    data?['personalStreak'] as int?,
+                                    data?['lastPersonalPostDate'] as String?,
+                                  );
+                                  if (effective == 0) {
+                                    return const Text(
+                                      '—',
+                                      style: TextStyle(
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFFFB300),
+                                      ),
+                                    );
+                                  }
+                                  return Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(
+                                        Icons.bolt,
+                                        size: 28,
+                                        color: Color(0xFFFFB300),
+                                      ),
+                                      Text(
+                                        '$effective',
+                                        style: const TextStyle(
+                                          fontSize: 28,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFFFB300),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                }),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Streak',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'days in a row',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
