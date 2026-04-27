@@ -700,6 +700,7 @@ class AppAuth extends ChangeNotifier {
   StreamSubscription<User?>? _firebaseSub;
   StreamSubscription<GoogleSignInAccount?>? _googleSub;
   bool _isDisposed = false;
+  int _authEventGeneration = 0;
 
   bool isInitializing = true;
   AppSession? session;
@@ -712,34 +713,50 @@ class AppAuth extends ChangeNotifier {
   void init() {
     _firebaseSub =
         FirebaseAuth.instance.authStateChanges().listen((user) async {
-      if (_isDisposed) return;
-      if (user == null) {
-        if (session != null) {
-          session = null;
-          _safeNotify();
+      final generation = ++_authEventGeneration;
+      try {
+        if (_isDisposed) return;
+        bool isStaleEvent() =>
+            _isDisposed ||
+            generation != _authEventGeneration ||
+            FirebaseAuth.instance.currentUser?.uid != user?.uid;
+        if (user == null) {
+          if (session != null) {
+            session = null;
+            _safeNotify();
+          }
+          return;
         }
-        return;
-      }
 
-      final email = (user.email ?? '').trim();
-      final isGoogleUser =
-          user.providerData.any((p) => p.providerId == 'google.com');
-      session = AppSession(
-        userId: user.uid,
-        email: email,
-        provider: isGoogleUser ? 'google' : 'password',
-        firebaseUser: user,
-        googleSignIn: isGoogleUser ? _googleSignIn : null,
-        photoUrl: user.photoURL,
-      );
+        final email = (user.email ?? '').trim();
+        final isGoogleUser =
+            user.providerData.any((p) => p.providerId == 'google.com');
+        session = AppSession(
+          userId: user.uid,
+          email: email,
+          provider: isGoogleUser ? 'google' : 'password',
+          firebaseUser: user,
+          googleSignIn: isGoogleUser ? _googleSignIn : null,
+          photoUrl: user.photoURL,
+        );
 
-      if (isGoogleUser) {
-        final googleAccount = _googleSignIn.currentUser;
-        await _saveGoogleUserToFirestore(user, googleAccount);
-      } else {
-        await _ensurePasswordUserDoc(user);
+        if (isGoogleUser) {
+          final googleAccount = _googleSignIn.currentUser;
+          await _saveGoogleUserToFirestore(
+            user,
+            googleAccount,
+            isStaleEvent: isStaleEvent,
+          );
+        } else {
+          await _ensurePasswordUserDoc(user, isStaleEvent: isStaleEvent);
+        }
+        if (isStaleEvent()) return;
+        _safeNotify();
+      } catch (e, st) {
+        if (_isDisposed) return;
+        debugPrint('Auth state handler failed: $e');
+        debugPrint('$st');
       }
-      _safeNotify();
     });
 
     _googleSub = _googleSignIn.onCurrentUserChanged.listen((account) async {
@@ -786,11 +803,14 @@ class AppAuth extends ChangeNotifier {
   Future<void> _saveGoogleUserToFirestore(
     User firebaseUser,
     GoogleSignInAccount? account,
+    {required bool Function() isStaleEvent}
   ) async {
+    if (isStaleEvent()) return;
     final userDoc =
         FirebaseFirestore.instance.collection('users').doc(firebaseUser.uid);
 
     final existingSnap = await userDoc.get();
+    if (isStaleEvent()) return;
     final existingData = existingSnap.data() ?? <String, dynamic>{};
 
     final displayName = account?.displayName ?? firebaseUser.displayName ?? '';
@@ -826,14 +846,21 @@ class AppAuth extends ChangeNotifier {
       payload['createdAt'] = FieldValue.serverTimestamp();
     }
 
+    if (isStaleEvent()) return;
     await userDoc.set(payload, SetOptions(merge: true));
   }
 
-  Future<void> _ensurePasswordUserDoc(User user) async {
+  Future<void> _ensurePasswordUserDoc(
+    User user, {
+    required bool Function() isStaleEvent,
+  }) async {
+    if (isStaleEvent()) return;
     final doc = FirebaseFirestore.instance.collection('users').doc(user.uid);
     final snap = await doc.get();
+    if (isStaleEvent()) return;
     if (snap.exists) return;
 
+    if (isStaleEvent()) return;
     await doc.set({
       'firstName': '',
       'lastName': '',
@@ -849,21 +876,29 @@ class AppAuth extends ChangeNotifier {
   }
 
   Future<void> signInWithGoogle() async {
-    final account = await _googleSignIn.signIn();
-    if (account == null) return;
-    final authn = await account.authentication;
-    final idToken = authn.idToken;
-    if (idToken == null || idToken.isEmpty) {
-      throw FirebaseAuthException(
-        code: 'missing-google-id-token',
-        message: 'Google sign-in did not return an ID token.',
+    try {
+      final account = await _googleSignIn.signIn();
+      if (account == null) return;
+      final authn = await account.authentication;
+      final idToken = authn.idToken;
+      final accessToken = authn.accessToken;
+      if ((idToken == null || idToken.isEmpty) &&
+          (accessToken == null || accessToken.isEmpty)) {
+        throw FirebaseAuthException(
+          code: 'missing-google-auth-token',
+          message: 'Google sign-in did not return usable auth tokens.',
+        );
+      }
+      final credential = GoogleAuthProvider.credential(
+        idToken: idToken,
+        accessToken: accessToken,
       );
+      await FirebaseAuth.instance.signInWithCredential(credential);
+    } catch (e, st) {
+      debugPrint('Google sign-in failed: $e');
+      debugPrint('$st');
+      rethrow;
     }
-    final credential = GoogleAuthProvider.credential(
-      idToken: idToken,
-      accessToken: authn.accessToken,
-    );
-    await FirebaseAuth.instance.signInWithCredential(credential);
   }
 
   Future<void> signInWithEmail({
@@ -889,7 +924,7 @@ class AppAuth extends ChangeNotifier {
     if (user == null) return;
 
     await user.sendEmailVerification();
-    await _ensurePasswordUserDoc(user);
+    await _ensurePasswordUserDoc(user, isStaleEvent: () => _isDisposed);
     session = AppSession(
       userId: user.uid,
       email: (user.email ?? '').trim(),
@@ -3676,6 +3711,48 @@ class _GroupsPageState extends State<GroupsPage> {
   Set<String> _prevGroupIds = <String>{};
   bool _hasInitializedGroupList = false;
   bool _showingRemovalDialog = false;
+  final Set<String> _staleGroupIds = <String>{};
+  bool _isReconcilingGroupRefs = false;
+  String? _lastGroupRefSignature;
+
+  Future<void> _reconcileDeletedGroupRefs(List<String> groupIds) async {
+    if (_isReconcilingGroupRefs || groupIds.isEmpty) return;
+    _isReconcilingGroupRefs = true;
+
+    try {
+      final existingGroupIds = <String>{};
+      for (var i = 0; i < groupIds.length; i += 10) {
+        final chunk = groupIds.skip(i).take(10).toList();
+        final snap = await FirebaseFirestore.instance
+            .collection('groups')
+            .where(FieldPath.documentId, whereIn: chunk)
+            .get();
+        existingGroupIds.addAll(snap.docs.map((d) => d.id));
+      }
+
+      final staleGroupIds = groupIds
+          .where((id) => id.trim().isNotEmpty && !existingGroupIds.contains(id))
+          .toSet();
+      if (staleGroupIds.isEmpty) return;
+
+      if (!mounted) return;
+      setState(() {
+        _staleGroupIds.addAll(staleGroupIds);
+      });
+
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.session.userId)
+          .set({
+        'groups': FieldValue.arrayRemove(staleGroupIds.toList()),
+        'mutedGroups': FieldValue.arrayRemove(staleGroupIds.toList()),
+      }, SetOptions(merge: true));
+    } catch (_) {
+      // Best-effort cleanup only. Keep UI responsive even if Firestore write fails.
+    } finally {
+      _isReconcilingGroupRefs = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3705,6 +3782,14 @@ class _GroupsPageState extends State<GroupsPage> {
         final data = snapshot.data?.data();
         final groups = List<String>.from((data?['groups'] as List?) ?? []);
         final currentGroupIds = groups.toSet();
+        final signature = [...groups]..sort();
+        final groupRefSignature = signature.join('|');
+        if (_lastGroupRefSignature != groupRefSignature) {
+          _lastGroupRefSignature = groupRefSignature;
+          Future<void>(() => _reconcileDeletedGroupRefs(groups));
+        }
+        final visibleGroups =
+            groups.where((id) => !_staleGroupIds.contains(id)).toList();
 
         if (_hasInitializedGroupList && !_showingRemovalDialog) {
           final removedGroupIds =
@@ -3812,7 +3897,7 @@ class _GroupsPageState extends State<GroupsPage> {
           ),
           body: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            child: groups.isEmpty
+            child: visibleGroups.isEmpty
                 ? Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -3965,9 +4050,9 @@ class _GroupsPageState extends State<GroupsPage> {
                       const SizedBox(height: 20),
                       Expanded(
                         child: ListView.builder(
-                          itemCount: groups.length,
+                          itemCount: visibleGroups.length,
                           itemBuilder: (context, index) {
-                            final groupId = groups[index];
+                            final groupId = visibleGroups[index];
 
                             return FutureBuilder<
                                 DocumentSnapshot<Map<String, dynamic>>>(
