@@ -63,5 +63,5 @@ Cursor Agent, Perplexity AI, Gemini
 
 ### Usage Instructions 
 
-Login (google + email/password) and logout, receive notifications, join + manage groups (leave, ban members, kick members, invite members via code, delete posts), post, view feed, like + comment on posts, edit profile, start streaks
+Login (google + email/password) or signup, notifications (clear, use to jump to feed, mute notifications), manage groups (create, join, leave, ban members, kick members, invite members via code, transfer ownership), post (delete posts, create posts with image + captions according to prompts, reply to post, like posts), feed (view feed, jump to specific date using calendar), edit profile (profile picture, first name, last name, delete profile, logout, view personal feed of all posts you have ever made), streaks (personal streak, group streak)
 
