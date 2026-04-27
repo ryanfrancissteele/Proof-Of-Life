@@ -5894,331 +5894,276 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 groupedPosts[dayKey]!.add(doc);
               }
 
-              return ListView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            itemCount: orderedDays.length + 1,
-            itemBuilder: (context, index) {
-              // Index 0 is the streak header; shift all day items by 1
-              if (index == 0) {
-                final effective = _effectiveStreak(
-                  groupData?['groupStreak'] as int?,
-                  groupData?['lastGroupStreakDate'] as String?,
-                );
-                return Padding(
-                  padding: const EdgeInsets.only(top: 16, bottom: 4),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.bolt, size: 20, color: Color(0xFFFFB300)),
-                      const SizedBox(width: 4),
-                      Text(
-                        effective > 0
-                            ? '$effective day streak'
-                            : 'No active streak',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: effective > 0
-                              ? const Color(0xFFFFB300)
-                              : Colors.grey.shade500,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }
-
-              final dayKey = orderedDays[index - 1];
-              final jumpBannerDate = _jumpToDate;
+              final effective = _effectiveStreak(
+                groupData?['groupStreak'] as int?,
+                groupData?['lastGroupStreakDate'] as String?,
+              );
 
               return Column(
                 children: [
-                  if (jumpBannerDate != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16, bottom: 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.bolt, size: 20, color: Color(0xFFFFB300)),
+                        const SizedBox(width: 4),
+                        Text(
+                          effective > 0 ? '$effective day streak' : 'No active streak',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: effective > 0
+                                ? const Color(0xFFFFB300)
+                                : Colors.grey.shade500,
+                          ),
                         ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFECE4FF),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE6DAFF)),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Showing from ${_formatShortDate(jumpBannerDate)}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF1D123D),
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _clearJumpDate,
-                              child: const Text('Clear'),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
+                  ),
                   Expanded(
                     child: ListView.builder(
                       controller: _scrollController,
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                       itemCount: orderedDays.length,
                       itemBuilder: (context, index) {
-              final dayKey = orderedDays[index];
-              final dayPosts = groupedPosts[dayKey]!;
-              final firstTimestamp =
-                  dayPosts.first.data()['createdAt'] as Timestamp;
-              final dayDate = firstTimestamp.toDate();
+                        final dayKey = orderedDays[index];
+                        final dayPosts = groupedPosts[dayKey]!;
+                        final firstTimestamp =
+                            dayPosts.first.data()['createdAt'] as Timestamp;
+                        final dayDate = firstTimestamp.toDate();
+                        final dayPrompt =
+                            dayPosts.first.data()['prompt'] as String? ?? '';
 
-              final dayPrompt =
-                  dayPosts.first.data()['prompt'] as String? ?? '';
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 20),
-                  //  day header
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 14),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFFB57CFF), Color(0xFF8C6CFF)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _formatDayHeader(dayDate),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white70,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                        if (dayPrompt.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            dayPrompt,
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  // individual post rendering
-                  ...dayPosts.map((postDoc) {
-                    final post = postDoc.data();
-                    final postId = postDoc.id;
-                    final postUserId = (post['userId'] as String?) ?? '';
-                    final userName =
-                        (post['userName'] as String?) ?? 'Unknown user';
-                    final userPhotoUrl =
-                        (post['userPhotoUrl'] as String?) ?? '';
-                    final caption = (post['caption'] as String?) ?? '';
-                    final imageUrl = (post['imageUrl'] as String?) ?? '';
-                    final timestamp = post['createdAt'] as Timestamp?;
-                    final postedAt = timestamp?.toDate();
-                    final isOwn = postUserId == widget.session.userId;
-                    final postOwnerId = post['userId'] as String? ?? '';
-                    final likeCount = (post['likeCount'] as int?) ?? 0;
-                    final likedBy =
-                        List<String>.from((post['likedBy'] as List?) ?? []);
-                    final isLiked = likedBy.contains(widget.session.userId);
-                    final isOwnPost = postOwnerId == widget.session.userId;
-                    final canDeletePost = isOwn || isLeader;
-
-                    return Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(bottom: 12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
-                            child: Row(
-                              children: [
-                                _UserAvatar(
-                                  userId: postUserId,
-                                  fallbackUrl: userPhotoUrl,
-                                  radius: 18,
-                                  iconSize: 18,
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 20),
+                            // day header
+                            Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 14),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [Color(0xFFB57CFF), Color(0xFF8C6CFF)],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        userName,
-                                        style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _formatDayHeader(dayDate),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white70,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                  if (dayPrompt.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      dayPrompt,
+                                      style: const TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            // individual post rendering
+                            ...dayPosts.map((postDoc) {
+                              final post = postDoc.data();
+                              final postId = postDoc.id;
+                              final postUserId = (post['userId'] as String?) ?? '';
+                              final userName =
+                                  (post['userName'] as String?) ?? 'Unknown user';
+                              final userPhotoUrl =
+                                  (post['userPhotoUrl'] as String?) ?? '';
+                              final caption = (post['caption'] as String?) ?? '';
+                              final imageUrl = (post['imageUrl'] as String?) ?? '';
+                              final timestamp = post['createdAt'] as Timestamp?;
+                              final postedAt = timestamp?.toDate();
+                              final isOwn = postUserId == widget.session.userId;
+                              final postOwnerId = post['userId'] as String? ?? '';
+                              final likeCount = (post['likeCount'] as int?) ?? 0;
+                              final likedBy =
+                                  List<String>.from((post['likedBy'] as List?) ?? []);
+                              final isLiked = likedBy.contains(widget.session.userId);
+                              final isOwnPost = postOwnerId == widget.session.userId;
+                              final canDeletePost = isOwn || isLeader;
+
+                              return Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(bottom: 12),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(24),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+                                      child: Row(
+                                        children: [
+                                          _UserAvatar(
+                                            userId: postUserId,
+                                            fallbackUrl: userPhotoUrl,
+                                            radius: 18,
+                                            iconSize: 18,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  userName,
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                                if (postedAt != null)
+                                                  Text(
+                                                    _formatTime(postedAt),
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      color: Colors.grey.shade600,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (canDeletePost)
+                                            IconButton(
+                                              icon: const Icon(Icons.delete_outline, size: 20),
+                                              color: Colors.grey.shade500,
+                                              tooltip: 'Delete post',
+                                              onPressed: () async {
+                                                final confirmed = await showDialog<bool>(
+                                                  context: context,
+                                                  builder: (ctx) => AlertDialog(
+                                                    title: const Text('Delete post?'),
+                                                    content: Text(
+                                                      isOwn
+                                                          ? 'This will permanently remove your post.'
+                                                          : 'This will permanently remove this post.',
+                                                    ),
+                                                    actions: [
+                                                      TextButton(
+                                                        onPressed: () =>
+                                                            Navigator.pop(ctx, false),
+                                                        child: const Text('Cancel'),
+                                                      ),
+                                                      TextButton(
+                                                        onPressed: () =>
+                                                            Navigator.pop(ctx, true),
+                                                        child: const Text(
+                                                          'Delete',
+                                                          style: TextStyle(color: Colors.red),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                                if (confirmed == true) {
+                                                  await FirebaseFirestore.instance
+                                                      .collection('posts')
+                                                      .doc(postId)
+                                                      .delete();
+                                                }
+                                              },
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (imageUrl.isNotEmpty)
+                                      ClipRRect(
+                                        borderRadius:
+                                            const BorderRadius.vertical(bottom: Radius.zero),
+                                        child: Image.network(
+                                          imageUrl,
+                                          width: double.infinity,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (context, error, stackTrace) {
+                                            return Container(
+                                              height: 180,
+                                              color: const Color(0xFFF1EBFF),
+                                              alignment: Alignment.center,
+                                              child: const Text('Could not load image'),
+                                            );
+                                          },
                                         ),
                                       ),
-                                      if (postedAt != null)
-                                        Text(
-                                          _formatTime(postedAt),
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.grey.shade600,
-                                          ),
+                                    if (caption.isNotEmpty)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                                        child: Text(
+                                          caption,
+                                          style: const TextStyle(fontSize: 14),
                                         ),
-                                    ],
-                                  ),
-                                ),
-                                if (canDeletePost)
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline,
-                                        size: 20),
-                                    color: Colors.grey.shade500,
-                                    tooltip: 'Delete post',
-                                    onPressed: () async {
-                                      final confirmed = await showDialog<bool>(
-                                        context: context,
-                                        builder: (ctx) => AlertDialog(
-                                          title: const Text('Delete post?'),
-                                          content: Text(
-                                            isOwn
-                                                ? 'This will permanently remove your post.'
-                                                : 'This will permanently remove this post.',
-                                          ),
-                                          actions: [
-                                            TextButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, false),
-                                              child: const Text('Cancel'),
+                                      )
+                                    else
+                                      const SizedBox(height: 8),
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                                      child: Row(
+                                        children: [
+                                          IconButton(
+                                            onPressed: isOwnPost
+                                                ? null
+                                                : () => toggleLikeOnPost(
+                                                      postId: postId,
+                                                      currentUserId: widget.session.userId,
+                                                    ),
+                                            icon: Icon(
+                                              isLiked ? Icons.favorite : Icons.favorite_border,
+                                              color: isLiked
+                                                  ? Colors.redAccent
+                                                  : Colors.grey.shade700,
                                             ),
-                                            TextButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, true),
-                                              child: const Text(
-                                                'Delete',
-                                                style: TextStyle(
-                                                    color: Colors.red),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                      if (confirmed == true) {
-                                        await FirebaseFirestore.instance
-                                            .collection('posts')
-                                            .doc(postId)
-                                            .delete();
-                                      }
-                                    },
-                                  ),
-                              ],
-                            ),
-                          ),
-                          if (imageUrl.isNotEmpty)
-                            ClipRRect(
-                              borderRadius: const BorderRadius.vertical(
-                                  bottom: Radius.zero),
-                              child: Image.network(
-                                imageUrl,
-                                width: double.infinity,
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) {
-                                  return Container(
-                                    height: 180,
-                                    color: const Color(0xFFF1EBFF),
-                                    alignment: Alignment.center,
-                                    child: const Text('Could not load image'),
-                                  );
-                                },
-                              ),
-                            ),
-                          if (caption.isNotEmpty)
-                            Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(16, 10, 16, 14),
-                              child: Text(
-                                caption,
-                                style: const TextStyle(fontSize: 14),
-                              ),
-                            )
-                          else
-                            const SizedBox(height: 8),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-                            child: Row(
-                              children: [
-                                IconButton(
-                                  onPressed: isOwnPost
-                                      ? null
-                                      : () => toggleLikeOnPost(
-                                            postId: postId,
-                                            currentUserId:
-                                                widget.session.userId,
                                           ),
-                                  icon: Icon(
-                                    isLiked
-                                        ? Icons.favorite
-                                        : Icons.favorite_border,
-                                    color: isLiked
-                                        ? Colors.redAccent
-                                        : Colors.grey.shade700,
-                                  ),
+                                          Text(
+                                            '$likeCount',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            likeCount == 1 ? 'like' : 'likes',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    PostRepliesSection(
+                                      postId: postId,
+                                      session: widget.session,
+                                    ),
+                                  ],
                                 ),
-                                Text(
-                                  '$likeCount',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.grey.shade700,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  likeCount == 1 ? 'like' : 'likes',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: Colors.grey.shade700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          PostRepliesSection(
-                            postId: postId,
-                            session: widget.session,
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-              );
-            },
+                              );
+                            }),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ],
