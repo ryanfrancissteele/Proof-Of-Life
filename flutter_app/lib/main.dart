@@ -113,22 +113,6 @@ class NotificationService {
     );
   }
 
-  Future<List<String>> _filterMutedMembers(
-      String groupId, List<String> memberIds) async {
-    if (memberIds.isEmpty) return memberIds;
-    final docs = await Future.wait(
-      memberIds.map(
-        (id) => FirebaseFirestore.instance.collection('users').doc(id).get(),
-      ),
-    );
-    return [
-      for (var i = 0; i < memberIds.length; i++)
-        if (!((docs[i].data()?['mutedGroups'] as List?)?.contains(groupId) ??
-            false))
-          memberIds[i]
-    ];
-  }
-
   Future<void> writeJoinNotifications({
     required String joiningUserId,
     required String joiningUserName,
@@ -137,11 +121,9 @@ class NotificationService {
     required List<String> existingMemberIds,
   }) async {
     if (existingMemberIds.isEmpty) return;
-    final recipients = await _filterMutedMembers(groupId, existingMemberIds);
-    if (recipients.isEmpty) return;
     final batch = FirebaseFirestore.instance.batch();
     final col = FirebaseFirestore.instance.collection('notifications');
-    for (final memberId in recipients) {
+    for (final memberId in existingMemberIds) {
       if (memberId == joiningUserId) continue;
       final doc = col.doc();
       batch.set(doc, {
@@ -152,7 +134,6 @@ class NotificationService {
         'groupId': groupId,
         'groupName': groupName,
         'read': false,
-        'pushed': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
@@ -169,13 +150,11 @@ class NotificationService {
     required List<String> memberIds,
   }) async {
     if (memberIds.isEmpty) return;
-    final recipients = await _filterMutedMembers(groupId, memberIds);
-    if (recipients.isEmpty) return;
     final batch = FirebaseFirestore.instance.batch();
     final col = FirebaseFirestore.instance.collection('notifications');
     final preview =
         caption.length > 60 ? '${caption.substring(0, 60)}\u2026' : caption;
-    for (final memberId in recipients) {
+    for (final memberId in memberIds) {
       if (memberId == postingUserId) continue;
       final doc = col.doc();
       batch.set(doc, {
@@ -188,7 +167,6 @@ class NotificationService {
         'postId': postId,
         'postCaption': preview,
         'read': false,
-        'pushed': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
@@ -237,8 +215,6 @@ class NotificationService {
     required String groupId,
     required String groupName,
   }) async {
-    final recipients = await _filterMutedMembers(groupId, [newLeaderUserId]);
-    if (recipients.isEmpty) return;
     await FirebaseFirestore.instance.collection('notifications').add({
       'toUserId': newLeaderUserId,
       'fromUserId': fromUserId,
@@ -247,7 +223,6 @@ class NotificationService {
       'groupId': groupId,
       'groupName': groupName,
       'read': false,
-      'pushed': false,
       'createdAt': FieldValue.serverTimestamp(),
     });
   }
@@ -260,11 +235,9 @@ class NotificationService {
     required List<String> remainingMemberIds,
   }) async {
     if (remainingMemberIds.isEmpty) return;
-    final recipients = await _filterMutedMembers(groupId, remainingMemberIds);
-    if (recipients.isEmpty) return;
     final batch = FirebaseFirestore.instance.batch();
     final col = FirebaseFirestore.instance.collection('notifications');
-    for (final memberId in recipients) {
+    for (final memberId in remainingMemberIds) {
       if (memberId == leavingUserId) continue;
       final doc = col.doc();
       batch.set(doc, {
@@ -275,7 +248,6 @@ class NotificationService {
         'groupId': groupId,
         'groupName': groupName,
         'read': false,
-        'pushed': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
@@ -2563,22 +2535,11 @@ Future<void> addReplyToPost({
   required String postId,
   required AppSession session,
   required String text,
-  String? replyToReplyId,
-  String? replyToUserId,
-  String? replyToUserName,
 }) async {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return;
 
   final replyUserName = await _resolveDisplayName(session);
-
-  final normalizedReplyToReplyId =
-      (replyToReplyId ?? '').trim().isNotEmpty ? replyToReplyId!.trim() : null;
-  final normalizedReplyToUserId =
-      (replyToUserId ?? '').trim().isNotEmpty ? replyToUserId!.trim() : null;
-  final normalizedReplyToUserName = (replyToUserName ?? '').trim().isNotEmpty
-      ? replyToUserName!.trim()
-      : null;
 
   await FirebaseFirestore.instance
       .collection('posts')
@@ -2590,10 +2551,6 @@ Future<void> addReplyToPost({
     'userPhotoUrl': session.photoUrl ?? '',
     'profilePicture': session.photoUrl ?? '',
     'text': trimmed,
-    if (normalizedReplyToReplyId != null) 'replyToReplyId': normalizedReplyToReplyId,
-    if (normalizedReplyToUserId != null) 'replyToUserId': normalizedReplyToUserId,
-    if (normalizedReplyToUserName != null)
-      'replyToUserName': normalizedReplyToUserName,
     'createdAt': FieldValue.serverTimestamp(),
   });
 }
@@ -2615,40 +2572,13 @@ class PostRepliesSection extends StatefulWidget {
 
 class _PostRepliesSectionState extends State<PostRepliesSection> {
   final TextEditingController _replyController = TextEditingController();
-  final FocusNode _replyFocusNode = FocusNode();
   bool _showReplies = false;
   bool _isSending = false;
-  String? _replyToReplyId;
-  String? _replyToUserId;
-  String? _replyToUserName;
 
   @override
   void dispose() {
     _replyController.dispose();
-    _replyFocusNode.dispose();
     super.dispose();
-  }
-
-  void _startReplyTo({
-    required String replyId,
-    required String userId,
-    required String userName,
-  }) {
-    setState(() {
-      _showReplies = true;
-      _replyToReplyId = replyId;
-      _replyToUserId = userId;
-      _replyToUserName = userName;
-    });
-    _replyFocusNode.requestFocus();
-  }
-
-  void _clearReplyTo() {
-    setState(() {
-      _replyToReplyId = null;
-      _replyToUserId = null;
-      _replyToUserName = null;
-    });
   }
 
   String _relativeTime(DateTime dt) {
@@ -2672,13 +2602,9 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
         postId: widget.postId,
         session: widget.session,
         text: text,
-        replyToReplyId: _replyToReplyId,
-        replyToUserId: _replyToUserId,
-        replyToUserName: _replyToUserName,
       );
 
       _replyController.clear();
-      _clearReplyTo();
 
       if (mounted) {
         setState(() {
@@ -2714,8 +2640,6 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
       builder: (context, snapshot) {
         final replies = snapshot.data?.docs ?? [];
         final replyCount = replies.length;
-
-        final replyingToName = (_replyToUserName ?? '').trim();
 
         return Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -2754,221 +2678,77 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                       border: Border.all(color: const Color(0xFFE6DAFF)),
                     ),
                     child: Column(
-                      children: (() {
-                        // Build parent -> children adjacency list (in createdAt order)
-                        final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>>
-                            byId = {
-                          for (final d in replies) d.id: d,
-                        };
-                        final Map<String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>
-                            childrenByParentId = {};
+                      children: replies.map((replyDoc) {
+                        final reply = replyDoc.data();
+                        final replyUserId = (reply['userId'] as String?) ?? '';
+                        final userName =
+                            (reply['userName'] as String?) ?? 'Someone';
+                        final userPhotoUrl = ((reply['userPhotoUrl'] as String?) ??
+                                (reply['profilePicture'] as String?) ??
+                                '')
+                            .trim();
+                        final text = (reply['text'] as String?) ?? '';
+                        final createdAt = reply['createdAt'] as Timestamp?;
 
-                        for (final d in replies) {
-                          final data = d.data();
-                          final parentId =
-                              (data['replyToReplyId'] as String?)?.trim() ?? '';
-                          if (parentId.isEmpty) continue;
-                          (childrenByParentId[parentId] ??= []).add(d);
-                        }
-
-                        final topLevel = replies.where((d) {
-                          final parentId =
-                              (d.data()['replyToReplyId'] as String?)?.trim() ??
-                                  '';
-                          if (parentId.isEmpty) return true;
-                          // If parent isn't present (deleted / not loaded), treat as top-level.
-                          return !byId.containsKey(parentId);
-                        }).toList();
-
-                        Widget buildReplyTile(
-                          QueryDocumentSnapshot<Map<String, dynamic>> replyDoc, {
-                          required int depth,
-                        }) {
-                          final reply = replyDoc.data();
-                          final replyId = replyDoc.id;
-                          final replyUserId = (reply['userId'] as String?) ?? '';
-                          final userName =
-                              (reply['userName'] as String?) ?? 'Someone';
-                          final userPhotoUrl =
-                              ((reply['userPhotoUrl'] as String?) ??
-                                      (reply['profilePicture'] as String?) ??
-                                      '')
-                                  .trim();
-                          final text = (reply['text'] as String?) ?? '';
-                          final replyToUserName =
-                              (reply['replyToUserName'] as String?)?.trim() ??
-                                  '';
-                          final createdAt = reply['createdAt'] as Timestamp?;
-
-                          return Padding(
-                            padding: EdgeInsets.only(
-                              left: depth * 22.0,
-                              bottom: 10,
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _UserAvatar(
-                                  userId: replyUserId,
-                                  fallbackUrl: userPhotoUrl,
-                                  radius: 14,
-                                  iconSize: 14,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Container(
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                userName,
-                                                style: const TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _UserAvatar(
+                                userId: replyUserId,
+                                fallbackUrl: userPhotoUrl,
+                                radius: 14,
+                                iconSize: 14,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              userName,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
                                               ),
-                                            ),
-                                            if (createdAt != null)
-                                              Text(
-                                                _relativeTime(
-                                                    createdAt.toDate()),
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: Colors.grey.shade600,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                        if (replyToUserName.isNotEmpty) ...[
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'Replying to $replyToUserName',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.grey.shade700,
                                             ),
                                           ),
+                                          if (createdAt != null)
+                                            Text(
+                                              _relativeTime(
+                                                  createdAt.toDate()),
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color:
+                                                Colors.grey.shade600,
+                                              ),
+                                            ),
                                         ],
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          text,
-                                          style: const TextStyle(fontSize: 13),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: TextButton(
-                                            onPressed: () => _startReplyTo(
-                                              replyId: replyId,
-                                              userId: replyUserId,
-                                              userName: userName,
-                                            ),
-                                            style: TextButton.styleFrom(
-                                              minimumSize: const Size(0, 28),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 10,
-                                                vertical: 2,
-                                              ),
-                                              tapTargetSize: MaterialTapTargetSize
-                                                  .shrinkWrap,
-                                            ),
-                                            child: const Text(
-                                              'Reply',
-                                              style: TextStyle(fontSize: 12),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        text,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
-                          );
-                        }
-
-                        void buildThread(
-                          QueryDocumentSnapshot<Map<String, dynamic>> root, {
-                          required int depth,
-                          required Set<String> visited,
-                          required List<Widget> out,
-                        }) {
-                          if (visited.contains(root.id)) return;
-                          visited.add(root.id);
-
-                          out.add(buildReplyTile(root, depth: depth));
-
-                          final kids = childrenByParentId[root.id] ?? const [];
-                          for (final child in kids) {
-                            buildThread(
-                              child,
-                              depth: depth + 1,
-                              visited: visited,
-                              out: out,
-                            );
-                          }
-                        }
-
-                        final widgets = <Widget>[];
-                        final visited = <String>{};
-                        for (final root in topLevel) {
-                          buildThread(
-                            root,
-                            depth: 0,
-                            visited: visited,
-                            out: widgets,
-                          );
-                        }
-
-                        return widgets;
-                      })(),
-                    ),
-                  ),
-                if (replyingToName.isNotEmpty)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECE4FF),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE6DAFF)),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Replying to $replyingToName',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
                           ),
-                        ),
-                        IconButton(
-                          onPressed: _clearReplyTo,
-                          icon: const Icon(Icons.close, size: 18),
-                          splashRadius: 18,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
-                          ),
-                        ),
-                      ],
+                        );
+                      }).toList(),
                     ),
                   ),
                 Row(
@@ -2976,13 +2756,10 @@ class _PostRepliesSectionState extends State<PostRepliesSection> {
                     Expanded(
                       child: TextField(
                         controller: _replyController,
-                        focusNode: _replyFocusNode,
                         minLines: 1,
                         maxLines: 3,
                         decoration: InputDecoration(
-                          hintText: replyingToName.isNotEmpty
-                              ? 'Reply to $replyingToName...'
-                              : 'Write a reply...',
+                          hintText: 'Write a reply...',
                           filled: true,
                           fillColor: Colors.white,
                           contentPadding: const EdgeInsets.symmetric(
@@ -4892,72 +4669,6 @@ class GroupDetailPage extends StatefulWidget {
                       ),
                     ],
                     const SizedBox(height: 24),
-                    StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                      stream: FirebaseFirestore.instance
-                          .collection('users')
-                          .doc(session.userId)
-                          .snapshots(),
-                      builder: (context, userSnap) {
-                        final mutedRaw =
-                            userSnap.data?.data()?['mutedGroups'];
-                        final isMuted = (mutedRaw is List)
-                            ? mutedRaw.contains(groupId)
-                            : false;
-                        return SizedBox(
-                          width: double.infinity,
-                          height: 52,
-                          child: OutlinedButton.icon(
-                            onPressed: () async {
-                              final userRef = FirebaseFirestore.instance
-                                  .collection('users')
-                                  .doc(session.userId);
-                              if (isMuted) {
-                                await userRef.set(
-                                  {
-                                    'mutedGroups':
-                                        FieldValue.arrayRemove([groupId])
-                                  },
-                                  SetOptions(merge: true),
-                                );
-                              } else {
-                                await userRef.set(
-                                  {
-                                    'mutedGroups':
-                                        FieldValue.arrayUnion([groupId])
-                                  },
-                                  SetOptions(merge: true),
-                                );
-                              }
-                            },
-                            icon: Icon(
-                              isMuted
-                                  ? Icons.notifications_off_outlined
-                                  : Icons.notifications_outlined,
-                            ),
-                            label: Text(
-                              isMuted
-                                  ? 'Unmute notifications'
-                                  : 'Mute notifications',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF8C6CFF),
-                              side: const BorderSide(
-                                color: Color(0xFF8C6CFF),
-                                width: 1.4,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(26),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
                       height: 52,
@@ -5131,249 +4842,11 @@ class GroupFeedPage extends StatefulWidget {
 
 class _GroupFeedPageState extends State<GroupFeedPage> {
   final ScrollController _scrollController = ScrollController();
-  DateTime? _jumpToDate;
-  String? _jumpDateKey;
-
-  static const int _jumpPageSize = 40;
-  bool _jumpLoadingInitial = false;
-  bool _jumpLoadingNewer = false;
-  bool _jumpLoadingOlder = false;
-  bool _jumpHasMoreNewer = true;
-  bool _jumpHasMoreOlder = true;
-  Object? _jumpError;
-  final List<QueryDocumentSnapshot<Map<String, dynamic>>> _jumpDocs = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
 
   @override
   void dispose() {
-    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
-  }
-
-  String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
-
-  DateTime _startOfDay(DateTime d) => DateTime(d.year, d.month, d.day);
-
-  DateTime _endOfDay(DateTime d) =>
-      DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
-
-  String _formatShortDate(DateTime d) {
-    const months = [
-      '',
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${months[d.month]} ${d.day}, ${d.year}';
-  }
-
-  Future<void> _pickJumpDate() async {
-    final now = DateTime.now();
-    final initial = _jumpToDate ?? now;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(initial.year, initial.month, initial.day),
-      firstDate: DateTime(2020, 1, 1),
-      lastDate: DateTime(now.year, now.month, now.day),
-      helpText: 'Jump to date',
-    );
-    if (picked == null) return;
-    if (!mounted) return;
-    setState(() {
-      _jumpToDate = picked;
-      _jumpDateKey = _dayKey(picked);
-    });
-    await _loadJumpInitial();
-    if (!mounted) return;
-    // Start slightly below the top so desktop scroll-up can reveal "newer" loads.
-    final target = _scrollController.hasClients ? 120.0 : 0.0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      final max = _scrollController.position.maxScrollExtent;
-      _scrollController.jumpTo(target.clamp(0.0, max));
-    });
-  }
-
-  void _clearJumpDate() {
-    setState(() {
-      _jumpToDate = null;
-      _jumpDateKey = null;
-      _jumpDocs.clear();
-      _jumpError = null;
-    });
-    _scrollController.jumpTo(0);
-  }
-
-  Timestamp? _createdAtOf(QueryDocumentSnapshot<Map<String, dynamic>> d) {
-    final ts = d.data()['createdAt'];
-    return ts is Timestamp ? ts : null;
-  }
-
-  Future<void> _loadJumpInitial() async {
-    final date = _jumpToDate;
-    if (date == null) return;
-    if (_jumpLoadingInitial) return;
-
-    setState(() {
-      _jumpLoadingInitial = true;
-      _jumpError = null;
-    });
-
-    try {
-      final baseQuery = FirebaseFirestore.instance
-          .collection('posts')
-          .where('groupId', isEqualTo: widget.groupId);
-
-      // Start at the selected day by anchoring at end-of-day (so that day is included),
-      // but fetch a page of posts around that anchor (newest-first).
-      final snap = await baseQuery
-          .where(
-            'createdAt',
-            isLessThanOrEqualTo: Timestamp.fromDate(_endOfDay(date)),
-          )
-          .orderBy('createdAt', descending: true)
-          .limit(_jumpPageSize)
-          .get();
-
-      final docs = snap.docs;
-      setState(() {
-        _jumpDocs
-          ..clear()
-          ..addAll(docs);
-        _jumpHasMoreOlder = docs.length == _jumpPageSize;
-        _jumpHasMoreNewer = true; // there may be newer posts above the anchor
-      });
-    } catch (e) {
-      setState(() {
-        _jumpError = e;
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _jumpLoadingInitial = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _loadMoreOlder() async {
-    if (_jumpLoadingOlder || !_jumpHasMoreOlder) return;
-    if (_jumpDocs.isEmpty) return;
-
-    final oldestTs = _createdAtOf(_jumpDocs.last);
-    if (oldestTs == null) return;
-
-    setState(() {
-      _jumpLoadingOlder = true;
-    });
-
-    try {
-      final baseQuery = FirebaseFirestore.instance
-          .collection('posts')
-          .where('groupId', isEqualTo: widget.groupId);
-
-      final snap = await baseQuery
-          .where('createdAt', isLessThan: oldestTs)
-          .orderBy('createdAt', descending: true)
-          .limit(_jumpPageSize)
-          .get();
-
-      final docs = snap.docs;
-      setState(() {
-        _jumpDocs.addAll(docs);
-        _jumpHasMoreOlder = docs.length == _jumpPageSize;
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _jumpLoadingOlder = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _loadMoreNewer() async {
-    if (_jumpLoadingNewer || !_jumpHasMoreNewer) return;
-    if (_jumpDocs.isEmpty) return;
-
-    final newestTs = _createdAtOf(_jumpDocs.first);
-    if (newestTs == null) return;
-
-    setState(() {
-      _jumpLoadingNewer = true;
-    });
-
-    try {
-      final baseQuery = FirebaseFirestore.instance
-          .collection('posts')
-          .where('groupId', isEqualTo: widget.groupId);
-
-      final snap = await baseQuery
-          .where('createdAt', isGreaterThan: newestTs)
-          .orderBy('createdAt', descending: false)
-          .limit(_jumpPageSize)
-          .get();
-
-      final docsAsc = snap.docs;
-      final docsDesc = docsAsc.reversed.toList();
-
-      final hadClients = _scrollController.hasClients;
-      final beforeOffset = hadClients ? _scrollController.offset : 0.0;
-      final nearTop = hadClients && beforeOffset <= 140;
-
-      setState(() {
-        _jumpDocs.insertAll(0, docsDesc);
-        _jumpHasMoreNewer = docsAsc.length == _jumpPageSize;
-      });
-
-      // On desktop, if you're already at the very top, prepend won't create any
-      // "scrollable" space above. Nudge the offset down a bit to preserve the
-      // feeling that you can continue scrolling up for more.
-      if (nearTop) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_scrollController.hasClients) return;
-          final max = _scrollController.position.maxScrollExtent;
-          _scrollController.jumpTo((beforeOffset + 260).clamp(0.0, max));
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _jumpLoadingNewer = false;
-        });
-      }
-    }
-  }
-
-  void _onScroll() {
-    if (_jumpToDate == null) return;
-    if (!_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    if (!pos.hasPixels || !pos.hasContentDimensions) return;
-
-    // Near top => load newer
-    if (pos.pixels <= 220) {
-      unawaited(_loadMoreNewer());
-    }
-    // Near bottom => load older
-    if (pos.pixels >= pos.maxScrollExtent - 260) {
-      unawaited(_loadMoreOlder());
-    }
   }
 
   String _formatDayHeader(DateTime date) {
@@ -5422,11 +4895,11 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
         .collection('groups')
         .doc(widget.groupId)
         .snapshots();
-    final baseQuery = FirebaseFirestore.instance
+    final feedStream = FirebaseFirestore.instance
         .collection('posts')
-        .where('groupId', isEqualTo: widget.groupId);
-    final feedQuery = baseQuery.orderBy('createdAt', descending: true);
-    final feedStream = feedQuery.snapshots();
+        .where('groupId', isEqualTo: widget.groupId)
+        .orderBy('createdAt', descending: true)
+        .snapshots();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -5441,13 +4914,6 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
             color: Color(0xFF1D123D),
           ),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Jump to date',
-            onPressed: _pickJumpDate,
-            icon: const Icon(Icons.calendar_month_outlined),
-          ),
-        ],
       ),
       body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: groupStream,
@@ -5460,392 +4926,6 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
           return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: feedStream,
             builder: (context, snapshot) {
-              // If we're in "jump" mode, we render from a paged list that can load
-              // both newer and older posts around the selected date.
-              if (_jumpToDate != null) {
-                final jumpBannerDate = _jumpToDate!;
-
-                if (_jumpDateKey != _dayKey(jumpBannerDate) &&
-                    !_jumpLoadingInitial) {
-                  // Safety: if state somehow desynced, reload.
-                  unawaited(_loadJumpInitial());
-                }
-
-                if (_jumpLoadingInitial && _jumpDocs.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-
-                if (_jumpError != null && _jumpDocs.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'Could not load the group feed for that date.\n$_jumpError',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  );
-                }
-
-                final docs = _jumpDocs;
-
-                if (docs.isEmpty) {
-                  return Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFECE4FF),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: const Color(0xFFE6DAFF)),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Showing from ${_formatShortDate(jumpBannerDate)}',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF1D123D),
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: _clearJumpDate,
-                                child: const Text('Clear'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Text(
-                              'No posts found on or before ${_formatShortDate(jumpBannerDate)}.',
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                }
-
-                // Group by day (same as the stream version)
-                final orderedDocs = docs.toList();
-                final groupedPosts =
-                    <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
-                final orderedDays = <String>[];
-
-                for (final doc in orderedDocs) {
-                  final data = doc.data();
-                  final timestamp = data['createdAt'] as Timestamp?;
-                  if (timestamp == null) continue;
-
-                  final date = timestamp.toDate();
-                  final dayKey = '${date.year}-${date.month}-${date.day}';
-
-                  if (!groupedPosts.containsKey(dayKey)) {
-                    groupedPosts[dayKey] = [];
-                    orderedDays.add(dayKey);
-                  }
-
-                  groupedPosts[dayKey]!.add(doc);
-                }
-
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFECE4FF),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE6DAFF)),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Showing from ${_formatShortDate(jumpBannerDate)}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF1D123D),
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (_jumpLoadingNewer || _jumpLoadingOlder)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                ),
-                              ),
-                            TextButton(
-                              onPressed: _clearJumpDate,
-                              child: const Text('Clear'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: ListView.builder(
-                        controller: _scrollController,
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                        itemCount: orderedDays.length,
-                        itemBuilder: (context, index) {
-                          final dayKey = orderedDays[index];
-                          final dayPosts = groupedPosts[dayKey]!;
-                          final firstTimestamp =
-                              dayPosts.first.data()['createdAt'] as Timestamp;
-                          final dayDate = firstTimestamp.toDate();
-
-                          final dayPrompt =
-                              dayPosts.first.data()['prompt'] as String? ?? '';
-
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 20),
-                              Container(
-                                width: double.infinity,
-                                margin: const EdgeInsets.only(bottom: 12),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 14),
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    colors: [
-                                      Color(0xFFB57CFF),
-                                      Color(0xFF8C6CFF)
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _formatDayHeader(dayDate),
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white70,
-                                        letterSpacing: 0.5,
-                                      ),
-                                    ),
-                                    if (dayPrompt.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        dayPrompt,
-                                        style: const TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              ...dayPosts.map((postDoc) {
-                                final post = postDoc.data();
-                                final postId = postDoc.id;
-                                final postUserId =
-                                    (post['userId'] as String?) ?? '';
-                                final userName =
-                                    (post['userName'] as String?) ?? 'Unknown user';
-                                final userPhotoUrl =
-                                    (post['userPhotoUrl'] as String?) ?? '';
-                                final caption = (post['caption'] as String?) ?? '';
-                                final imageUrl = (post['imageUrl'] as String?) ?? '';
-                                final timestamp =
-                                    post['createdAt'] as Timestamp?;
-                                final postedAt = timestamp?.toDate();
-                                final isOwn =
-                                    postUserId == widget.session.userId;
-                                final postOwnerId =
-                                    post['userId'] as String? ?? '';
-                                final likeCount = (post['likeCount'] as int?) ?? 0;
-                                final likedBy = List<String>.from(
-                                    (post['likedBy'] as List?) ?? []);
-                                final isLiked =
-                                    likedBy.contains(widget.session.userId);
-                                final isOwnPost =
-                                    postOwnerId == widget.session.userId;
-                                final canDeletePost = isOwn || isLeader;
-
-                                return Container(
-                                  width: double.infinity,
-                                  margin: const EdgeInsets.only(bottom: 12),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(24),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.fromLTRB(16, 14, 8, 10),
-                                        child: Row(
-                                          children: [
-                                            _UserAvatar(
-                                              userId: postUserId,
-                                              fallbackUrl: userPhotoUrl,
-                                              radius: 18,
-                                              iconSize: 18,
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    userName,
-                                                    style: const TextStyle(
-                                                      fontSize: 15,
-                                                      fontWeight: FontWeight.w700,
-                                                    ),
-                                                  ),
-                                                  if (postedAt != null)
-                                                    Text(
-                                                      _formatTime(postedAt),
-                                                      style: TextStyle(
-                                                        fontSize: 12,
-                                                        color: Colors.grey.shade600,
-                                                      ),
-                                                    ),
-                                                ],
-                                              ),
-                                            ),
-                                            if (canDeletePost)
-                                              IconButton(
-                                                icon: const Icon(
-                                                    Icons.delete_outline, size: 20),
-                                                color: Colors.grey.shade500,
-                                                tooltip: 'Delete post',
-                                                onPressed: () async {
-                                                  await FirebaseFirestore.instance
-                                                      .collection('posts')
-                                                      .doc(postId)
-                                                      .delete();
-                                                },
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      if (imageUrl.isNotEmpty)
-                                        ClipRRect(
-                                          borderRadius: const BorderRadius.vertical(
-                                              bottom: Radius.zero),
-                                          child: Image.network(
-                                            imageUrl,
-                                            width: double.infinity,
-                                            fit: BoxFit.cover,
-                                            errorBuilder:
-                                                (context, error, stackTrace) {
-                                              return Container(
-                                                height: 180,
-                                                color: const Color(0xFFF1EBFF),
-                                                alignment: Alignment.center,
-                                                child: const Text(
-                                                    'Could not load image'),
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                      if (caption.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                              16, 10, 16, 14),
-                                          child: Text(
-                                            caption,
-                                            style: const TextStyle(fontSize: 14),
-                                          ),
-                                        )
-                                      else
-                                        const SizedBox(height: 8),
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.fromLTRB(8, 0, 8, 10),
-                                        child: Row(
-                                          children: [
-                                            IconButton(
-                                              onPressed: isOwnPost
-                                                  ? null
-                                                  : () => toggleLikeOnPost(
-                                                        postId: postId,
-                                                        currentUserId: widget
-                                                            .session.userId,
-                                                      ),
-                                              icon: Icon(
-                                                isLiked
-                                                    ? Icons.favorite
-                                                    : Icons.favorite_border,
-                                                color: isLiked
-                                                    ? Colors.redAccent
-                                                    : Colors.grey.shade700,
-                                              ),
-                                            ),
-                                            Text(
-                                              '$likeCount',
-                                              style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w600,
-                                                color: Colors.grey.shade700,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Text(
-                                              likeCount == 1 ? 'like' : 'likes',
-                                              style: TextStyle(
-                                                fontSize: 14,
-                                                color: Colors.grey.shade700,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      PostRepliesSection(
-                                        postId: postId,
-                                        session: widget.session,
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }),
-                            ],
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                );
-              }
-
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return const Center(child: CircularProgressIndicator());
               }
@@ -5894,80 +4974,40 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 groupedPosts[dayKey]!.add(doc);
               }
 
-              final jumpBannerDate = _jumpToDate;
-
-              return Column(
-                children: [
-                  if (jumpBannerDate != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFECE4FF),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE6DAFF)),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Showing from ${_formatShortDate(jumpBannerDate)}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF1D123D),
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _clearJumpDate,
-                              child: const Text('Clear'),
-                            ),
-                          ],
+              return ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            itemCount: orderedDays.length + 1,
+            itemBuilder: (context, index) {
+              // Index 0 is the streak header; shift all day items by 1
+              if (index == 0) {
+                final effective = _effectiveStreak(
+                  groupData?['groupStreak'] as int?,
+                  groupData?['lastGroupStreakDate'] as String?,
+                );
+                return Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.bolt, size: 20, color: Color(0xFFFFB300)),
+                      const SizedBox(width: 4),
+                      Text(
+                        effective > 0
+                            ? '$effective day streak'
+                            : 'No active streak',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: effective > 0
+                              ? const Color(0xFFFFB300)
+                              : Colors.grey.shade500,
                         ),
                       ),
-                    ),
-                  Expanded(
-                    child: ListView.builder(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                      itemCount: orderedDays.length + 1,
-                      itemBuilder: (context, index) {
-                        // Index 0 is the streak header; shift all day items by 1
-                        if (index == 0) {
-                          final effective = _effectiveStreak(
-                            groupData?['groupStreak'] as int?,
-                            groupData?['lastGroupStreakDate'] as String?,
-                          );
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 16, bottom: 4),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(Icons.bolt, size: 20, color: Color(0xFFFFB300)),
-                                const SizedBox(width: 4),
-                                Text(
-                                  effective > 0
-                                      ? '$effective day streak'
-                                      : 'No active streak',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: effective > 0
-                                        ? const Color(0xFFFFB300)
-                                        : Colors.grey.shade500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
+                    ],
+                  ),
+                );
+              }
 
               final dayKey = orderedDays[index - 1];
               final dayPosts = groupedPosts[dayKey]!;
@@ -6213,9 +5253,6 @@ class _GroupFeedPageState extends State<GroupFeedPage> {
                 ],
               );
             },
-                    ),
-                  ),
-                ],
               );
             },
           );
@@ -6761,254 +5798,13 @@ class _CreatePostPageState extends State<CreatePostPage> {
   }
 }
 
-class PersonalFeedPage extends StatefulWidget {
+class PersonalFeedPage extends StatelessWidget {
   final AppSession session;
 
   const PersonalFeedPage({
     super.key,
     required this.session,
   });
-
-  @override
-  State<PersonalFeedPage> createState() => _PersonalFeedPageState();
-}
-
-class _PersonalFeedPageState extends State<PersonalFeedPage> {
-  final ScrollController _scrollController = ScrollController();
-  DateTime? _jumpToDate;
-  String? _jumpDateKey;
-
-  static const int _jumpPageSize = 40;
-  bool _jumpLoadingInitial = false;
-  bool _jumpLoadingNewer = false;
-  bool _jumpLoadingOlder = false;
-  bool _jumpHasMoreNewer = true;
-  bool _jumpHasMoreOlder = true;
-  Object? _jumpError;
-  final List<QueryDocumentSnapshot<Map<String, dynamic>>> _jumpDocs = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
-
-  @override
-  void dispose() {
-    _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
-
-  DateTime _endOfDay(DateTime d) =>
-      DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
-
-  String _formatShortDate(DateTime d) {
-    const months = [
-      '',
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${months[d.month]} ${d.day}, ${d.year}';
-  }
-
-  Future<void> _pickJumpDate() async {
-    final now = DateTime.now();
-    final initial = _jumpToDate ?? now;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(initial.year, initial.month, initial.day),
-      firstDate: DateTime(2020, 1, 1),
-      lastDate: DateTime(now.year, now.month, now.day),
-      helpText: 'Jump to date',
-    );
-    if (picked == null) return;
-    if (!mounted) return;
-    setState(() {
-      _jumpToDate = picked;
-      _jumpDateKey = _dayKey(picked);
-    });
-    await _loadJumpInitial();
-    if (!mounted) return;
-    final target = _scrollController.hasClients ? 120.0 : 0.0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      final max = _scrollController.position.maxScrollExtent;
-      _scrollController.jumpTo(target.clamp(0.0, max));
-    });
-  }
-
-  void _clearJumpDate() {
-    setState(() {
-      _jumpToDate = null;
-      _jumpDateKey = null;
-      _jumpDocs.clear();
-      _jumpError = null;
-    });
-    _scrollController.jumpTo(0);
-  }
-
-  Timestamp? _createdAtOf(QueryDocumentSnapshot<Map<String, dynamic>> d) {
-    final ts = d.data()['createdAt'];
-    return ts is Timestamp ? ts : null;
-  }
-
-  Future<void> _loadJumpInitial() async {
-    final date = _jumpToDate;
-    if (date == null) return;
-    if (_jumpLoadingInitial) return;
-
-    setState(() {
-      _jumpLoadingInitial = true;
-      _jumpError = null;
-    });
-
-    try {
-      final baseQuery = FirebaseFirestore.instance
-          .collection('posts')
-          .where('userId', isEqualTo: widget.session.userId);
-
-      final snap = await baseQuery
-          .where(
-            'createdAt',
-            isLessThanOrEqualTo: Timestamp.fromDate(_endOfDay(date)),
-          )
-          .orderBy('createdAt', descending: true)
-          .limit(_jumpPageSize)
-          .get();
-
-      final docs = snap.docs;
-      setState(() {
-        _jumpDocs
-          ..clear()
-          ..addAll(docs);
-        _jumpHasMoreOlder = docs.length == _jumpPageSize;
-        _jumpHasMoreNewer = true;
-      });
-    } catch (e) {
-      setState(() {
-        _jumpError = e;
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _jumpLoadingInitial = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _loadMoreOlder() async {
-    if (_jumpLoadingOlder || !_jumpHasMoreOlder) return;
-    if (_jumpDocs.isEmpty) return;
-
-    final oldestTs = _createdAtOf(_jumpDocs.last);
-    if (oldestTs == null) return;
-
-    setState(() {
-      _jumpLoadingOlder = true;
-    });
-
-    try {
-      final baseQuery = FirebaseFirestore.instance
-          .collection('posts')
-          .where('userId', isEqualTo: widget.session.userId);
-
-      final snap = await baseQuery
-          .where('createdAt', isLessThan: oldestTs)
-          .orderBy('createdAt', descending: true)
-          .limit(_jumpPageSize)
-          .get();
-
-      final docs = snap.docs;
-      setState(() {
-        _jumpDocs.addAll(docs);
-        _jumpHasMoreOlder = docs.length == _jumpPageSize;
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _jumpLoadingOlder = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _loadMoreNewer() async {
-    if (_jumpLoadingNewer || !_jumpHasMoreNewer) return;
-    if (_jumpDocs.isEmpty) return;
-
-    final newestTs = _createdAtOf(_jumpDocs.first);
-    if (newestTs == null) return;
-
-    setState(() {
-      _jumpLoadingNewer = true;
-    });
-
-    try {
-      final baseQuery = FirebaseFirestore.instance
-          .collection('posts')
-          .where('userId', isEqualTo: widget.session.userId);
-
-      final snap = await baseQuery
-          .where('createdAt', isGreaterThan: newestTs)
-          .orderBy('createdAt', descending: false)
-          .limit(_jumpPageSize)
-          .get();
-
-      final docsAsc = snap.docs;
-      final docsDesc = docsAsc.reversed.toList();
-
-      final hadClients = _scrollController.hasClients;
-      final beforeOffset = hadClients ? _scrollController.offset : 0.0;
-      final nearTop = hadClients && beforeOffset <= 140;
-
-      setState(() {
-        _jumpDocs.insertAll(0, docsDesc);
-        _jumpHasMoreNewer = docsAsc.length == _jumpPageSize;
-      });
-
-      if (nearTop) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_scrollController.hasClients) return;
-          final max = _scrollController.position.maxScrollExtent;
-          _scrollController.jumpTo((beforeOffset + 260).clamp(0.0, max));
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _jumpLoadingNewer = false;
-        });
-      }
-    }
-  }
-
-  void _onScroll() {
-    if (_jumpToDate == null) return;
-    if (!_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    if (!pos.hasPixels || !pos.hasContentDimensions) return;
-
-    if (pos.pixels <= 220) {
-      unawaited(_loadMoreNewer());
-    }
-    if (pos.pixels >= pos.maxScrollExtent - 260) {
-      unawaited(_loadMoreOlder());
-    }
-  }
 
   String _formatDayHeader(DateTime date) {
     final now = DateTime.now();
@@ -7051,11 +5847,11 @@ class _PersonalFeedPageState extends State<PersonalFeedPage> {
 
   @override
   Widget build(BuildContext context) {
-    final baseQuery = FirebaseFirestore.instance
+    final personalFeedStream = FirebaseFirestore.instance
         .collection('posts')
-        .where('userId', isEqualTo: widget.session.userId)
-        .orderBy('createdAt', descending: true);
-    final personalFeedStream = baseQuery.snapshots();
+        .where('userId', isEqualTo: session.userId)
+        .orderBy('createdAt', descending: true)
+        .snapshots();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -7070,341 +5866,10 @@ class _PersonalFeedPageState extends State<PersonalFeedPage> {
             color: Color(0xFF1D123D),
           ),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Jump to date',
-            onPressed: _pickJumpDate,
-            icon: const Icon(Icons.calendar_month_outlined),
-          ),
-        ],
       ),
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: personalFeedStream,
         builder: (context, snapshot) {
-          if (_jumpToDate != null) {
-            final jumpBannerDate = _jumpToDate!;
-
-            if (_jumpDateKey != _dayKey(jumpBannerDate) &&
-                !_jumpLoadingInitial) {
-              unawaited(_loadJumpInitial());
-            }
-
-            if (_jumpLoadingInitial && _jumpDocs.isEmpty) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            if (_jumpError != null && _jumpDocs.isEmpty) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    'Could not load your personal feed for that date.\n$_jumpError',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              );
-            }
-
-            final docs = _jumpDocs;
-
-            if (docs.isEmpty) {
-              return Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFECE4FF),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE6DAFF)),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Showing from ${_formatShortDate(jumpBannerDate)}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF1D123D),
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _clearJumpDate,
-                            child: const Text('Clear'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          'No posts found on or before ${_formatShortDate(jumpBannerDate)}.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            }
-
-            final groupedPosts =
-                <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
-            final orderedDays = <String>[];
-
-            for (final doc in docs) {
-              final data = doc.data();
-              final timestamp = data['createdAt'] as Timestamp?;
-              if (timestamp == null) continue;
-
-              final date = timestamp.toDate();
-              final dayKey = '${date.year}-${date.month}-${date.day}';
-
-              if (!groupedPosts.containsKey(dayKey)) {
-                groupedPosts[dayKey] = [];
-                orderedDays.add(dayKey);
-              }
-
-              groupedPosts[dayKey]!.add(doc);
-            }
-
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECE4FF),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE6DAFF)),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Showing from ${_formatShortDate(jumpBannerDate)}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF1D123D),
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (_jumpLoadingNewer || _jumpLoadingOlder)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
-                        TextButton(
-                          onPressed: _clearJumpDate,
-                          child: const Text('Clear'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                    itemCount: orderedDays.length,
-                    itemBuilder: (context, index) {
-                      final dayKey = orderedDays[index];
-                      final dayPosts = groupedPosts[dayKey]!;
-                      final firstTimestamp =
-                          dayPosts.first.data()['createdAt'] as Timestamp;
-                      final dayDate = firstTimestamp.toDate();
-
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 12),
-                          Text(
-                            _formatDayHeader(dayDate),
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF1D123D),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          ...dayPosts.map((postDoc) {
-                            final post = postDoc.data();
-                            final groupName =
-                                (post['groupName'] as String?) ?? 'Unknown group';
-                            final caption = (post['caption'] as String?) ?? '';
-                            final imageUrl = (post['imageUrl'] as String?) ?? '';
-                            final prompt = (post['prompt'] as String?) ?? '';
-                            final timestamp = post['createdAt'] as Timestamp?;
-                            final postedAt = timestamp?.toDate();
-                            final postId = postDoc.id;
-                            final postOwnerId = post['userId'] as String? ?? '';
-                            final likeCount = (post['likeCount'] as int?) ?? 0;
-                            final likedBy =
-                                List<String>.from((post['likedBy'] as List?) ?? []);
-                            final isLiked =
-                                likedBy.contains(widget.session.userId);
-                            final isOwnPost =
-                                postOwnerId == widget.session.userId;
-
-                            return Container(
-                              width: double.infinity,
-                              margin: const EdgeInsets.only(bottom: 12),
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(24),
-                                border: Border.all(color: const Color(0xFFE6DAFF)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          groupName,
-                                          style: const TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF6D4AFF),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      if (postedAt != null)
-                                        Text(
-                                          _formatTime(postedAt),
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.grey.shade700,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  if (prompt.isNotEmpty) ...[
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      prompt,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.grey.shade800,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 12),
-                                  if (caption.isNotEmpty)
-                                    Text(
-                                      caption,
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        height: 1.3,
-                                        color: Color(0xFF1D123D),
-                                      ),
-                                    ),
-                                  if (caption.isNotEmpty)
-                                    const SizedBox(height: 12),
-                                  if (imageUrl.isNotEmpty)
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(20),
-                                      child: Image.network(
-                                        imageUrl,
-                                        width: double.infinity,
-                                        height: 240,
-                                        fit: BoxFit.cover,
-                                      ),
-                                    ),
-                                  if (imageUrl.isNotEmpty)
-                                    const SizedBox(height: 12),
-                                  Row(
-                                    children: [
-                                      IconButton(
-                                        onPressed: isOwnPost
-                                            ? null
-                                            : () => toggleLikeOnPost(
-                                                  postId: postId,
-                                                  currentUserId:
-                                                      widget.session.userId,
-                                                ),
-                                        icon: Icon(
-                                          isLiked
-                                              ? Icons.favorite
-                                              : Icons.favorite_border,
-                                          color: isLiked
-                                              ? Colors.redAccent
-                                              : Colors.grey.shade700,
-                                        ),
-                                      ),
-                                      Text(
-                                        '$likeCount',
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.grey.shade700,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        likeCount == 1 ? 'like' : 'likes',
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          color: Colors.grey.shade700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (isOwnPost)
-                                    Align(
-                                      alignment: Alignment.centerRight,
-                                      child: TextButton(
-                                        onPressed: () async {
-                                          await FirebaseFirestore.instance
-                                              .collection('posts')
-                                              .doc(postId)
-                                              .delete();
-                                        },
-                                        child: const Text(
-                                          'Delete',
-                                          style: TextStyle(color: Colors.red),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          }
-
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -7455,51 +5920,10 @@ class _PersonalFeedPageState extends State<PersonalFeedPage> {
             groupedPosts[dayKey]!.add(doc);
           }
 
-          final jumpBannerDate = _jumpToDate;
-
-          return Column(
-            children: [
-              if (jumpBannerDate != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECE4FF),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE6DAFF)),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Showing from ${_formatShortDate(jumpBannerDate)}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF1D123D),
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: _clearJumpDate,
-                          child: const Text('Clear'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              Expanded(
-                child: ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  itemCount: orderedDays.length,
-                  itemBuilder: (context, index) {
+          return ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            itemCount: orderedDays.length,
+            itemBuilder: (context, index) {
               final dayKey = orderedDays[index];
               final dayPosts = groupedPosts[dayKey]!;
               final firstTimestamp =
@@ -7533,8 +5957,8 @@ class _PersonalFeedPageState extends State<PersonalFeedPage> {
                     final likeCount = (post['likeCount'] as int?) ?? 0;
                     final likedBy =
                         List<String>.from((post['likedBy'] as List?) ?? []);
-                    final isLiked = likedBy.contains(widget.session.userId);
-                    final isOwnPost = postOwnerId == widget.session.userId;
+                    final isLiked = likedBy.contains(session.userId);
+                    final isOwnPost = postOwnerId == session.userId;
 
                     return Container(
                       width: double.infinity,
@@ -7619,9 +6043,9 @@ class _PersonalFeedPageState extends State<PersonalFeedPage> {
                                 onPressed: isOwnPost
                                     ? null
                                     : () => toggleLikeOnPost(
-                                          postId: postId,
-                                          currentUserId: widget.session.userId,
-                                        ),
+                                  postId: postId,
+                                  currentUserId: session.userId,
+                                ),
                                 icon: Icon(
                                   isLiked ? Icons.favorite : Icons.favorite_border,
                                   color: isLiked ? Colors.redAccent : Colors.grey.shade700,
@@ -7648,7 +6072,7 @@ class _PersonalFeedPageState extends State<PersonalFeedPage> {
 
                           PostRepliesSection(
                             postId: postId,
-                            session: widget.session,
+                            session: session,
                           ),
                         ],
                       ),
@@ -7657,9 +6081,6 @@ class _PersonalFeedPageState extends State<PersonalFeedPage> {
                 ],
               );
             },
-                ),
-              ),
-            ],
           );
         },
       ),
@@ -8061,52 +6482,39 @@ class _ProfilePageState extends State<ProfilePage> {
                     Row(
                       children: [
                         Expanded(
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(24),
-                            onTap: () => _goToGroups(context),
-                            child: Container(
-                              height: 110,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(24),
-                                gradient: const LinearGradient(
-                                  colors: [
-                                    Color(0xFFE6DAFF),
-                                    Color(0xFFF4EEFF),
-                                  ],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                ),
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    '$groupsCount',
-                                    style: const TextStyle(
-                                      fontSize: 28,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF6D4AFF),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Groups',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.grey.shade700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  const Text(
-                                    'View groups',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF8C6CFF),
-                                    ),
-                                  ),
+                          child: Container(
+                            height: 110,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(24),
+                              gradient: const LinearGradient(
+                                colors: [
+                                  Color(0xFFE6DAFF),
+                                  Color(0xFFF4EEFF),
                                 ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
                               ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '$groupsCount',
+                                  style: const TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF6D4AFF),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Groups',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
