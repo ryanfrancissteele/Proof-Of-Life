@@ -686,9 +686,7 @@ class AppSession {
     if (provider == 'google') {
       await googleSignIn?.signOut();
     }
-    if (provider == 'password') {
-      await FirebaseAuth.instance.signOut();
-    }
+    await FirebaseAuth.instance.signOut();
   }
 }
 
@@ -716,7 +714,7 @@ class AppAuth extends ChangeNotifier {
         FirebaseAuth.instance.authStateChanges().listen((user) async {
       if (_isDisposed) return;
       if (user == null) {
-        if (session?.provider == 'password') {
+        if (session != null) {
           session = null;
           _safeNotify();
         }
@@ -724,15 +722,23 @@ class AppAuth extends ChangeNotifier {
       }
 
       final email = (user.email ?? '').trim();
+      final isGoogleUser =
+          user.providerData.any((p) => p.providerId == 'google.com');
       session = AppSession(
         userId: user.uid,
         email: email,
-        provider: 'password',
+        provider: isGoogleUser ? 'google' : 'password',
         firebaseUser: user,
+        googleSignIn: isGoogleUser ? _googleSignIn : null,
         photoUrl: user.photoURL,
       );
 
-      await _ensurePasswordUserDoc(user);
+      if (isGoogleUser) {
+        final googleAccount = _googleSignIn.currentUser;
+        await _saveGoogleUserToFirestore(user, googleAccount);
+      } else {
+        await _ensurePasswordUserDoc(user);
+      }
       _safeNotify();
     });
 
@@ -746,17 +752,20 @@ class AppAuth extends ChangeNotifier {
         return;
       }
 
-      session = AppSession(
-        userId: account.id,
-        email: account.email,
-        provider: 'google',
-        googleSignIn: _googleSignIn,
-        googleAccount: account,
-        photoUrl: account.photoUrl,
-      );
-
-      await _saveGoogleUserToFirestore(account);
-      _safeNotify();
+      // Session + Firestore are driven by FirebaseAuth authStateChanges.
+      // This listener tracks Google account linkage for sign-out and profile use.
+      if (session?.provider == 'google') {
+        session = AppSession(
+          userId: session!.userId,
+          email: session!.email,
+          provider: 'google',
+          googleSignIn: _googleSignIn,
+          googleAccount: account,
+          firebaseUser: session!.firebaseUser,
+          photoUrl: session!.photoUrl ?? account.photoUrl,
+        );
+        _safeNotify();
+      }
     });
 
     // Avoid auto-triggering web Google auth flows (One Tap/FedCM)
@@ -774,14 +783,17 @@ class AppAuth extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> _saveGoogleUserToFirestore(GoogleSignInAccount account) async {
+  Future<void> _saveGoogleUserToFirestore(
+    User firebaseUser,
+    GoogleSignInAccount? account,
+  ) async {
     final userDoc =
-        FirebaseFirestore.instance.collection('users').doc(account.id);
+        FirebaseFirestore.instance.collection('users').doc(firebaseUser.uid);
 
     final existingSnap = await userDoc.get();
     final existingData = existingSnap.data() ?? <String, dynamic>{};
 
-    final displayName = account.displayName ?? '';
+    final displayName = account?.displayName ?? firebaseUser.displayName ?? '';
     final nameParts = displayName.trim().split(' ');
     final parsedFirst = nameParts.isNotEmpty ? nameParts.first : '';
     final parsedLast =
@@ -800,7 +812,7 @@ class AppAuth extends ChangeNotifier {
     final Map<String, dynamic> payload = {
       'firstName': firstName,
       'lastName': lastName,
-      'email': account.email,
+      'email': (firebaseUser.email ?? '').trim(),
       'authProvider': 'google',
       'emailVerified': true,
       'updatedAt': FieldValue.serverTimestamp(),
@@ -808,7 +820,7 @@ class AppAuth extends ChangeNotifier {
 
     if (!existingSnap.exists) {
       payload['groups'] = <String>[];
-      payload['profilePicture'] = account.photoUrl ?? '';
+      payload['profilePicture'] = account?.photoUrl ?? firebaseUser.photoURL ?? '';
       payload['onboardingComplete'] =
           firstName.trim().isNotEmpty && lastName.trim().isNotEmpty;
       payload['createdAt'] = FieldValue.serverTimestamp();
@@ -837,7 +849,21 @@ class AppAuth extends ChangeNotifier {
   }
 
   Future<void> signInWithGoogle() async {
-    await _googleSignIn.signIn();
+    final account = await _googleSignIn.signIn();
+    if (account == null) return;
+    final authn = await account.authentication;
+    final idToken = authn.idToken;
+    if (idToken == null || idToken.isEmpty) {
+      throw FirebaseAuthException(
+        code: 'missing-google-id-token',
+        message: 'Google sign-in did not return an ID token.',
+      );
+    }
+    final credential = GoogleAuthProvider.credential(
+      idToken: idToken,
+      accessToken: authn.accessToken,
+    );
+    await FirebaseAuth.instance.signInWithCredential(credential);
   }
 
   Future<void> signInWithEmail({
@@ -4258,29 +4284,31 @@ class GroupDetailPage extends StatefulWidget {
     if (!confirmed) return;
 
     try {
-      final usersInGroup = await FirebaseFirestore.instance
+      // Keep client-side deletes within common Firestore rule boundaries:
+      // only modify current user's document directly, and delete the group doc.
+      await FirebaseFirestore.instance
           .collection('users')
-          .where('groups', arrayContains: groupId)
-          .get();
-      final postsInGroup = await FirebaseFirestore.instance
-          .collection('posts')
-          .where('groupId', isEqualTo: groupId)
-          .get();
+          .doc(session.userId)
+          .set({
+        'groups': FieldValue.arrayRemove([groupId]),
+        'mutedGroups': FieldValue.arrayRemove([groupId]),
+      }, SetOptions(merge: true));
 
-      final batch = FirebaseFirestore.instance.batch();
-      for (final userDoc in usersInGroup.docs) {
-        batch.set(userDoc.reference, {
-          'groups': FieldValue.arrayRemove([groupId]),
-          'mutedGroups': FieldValue.arrayRemove([groupId]),
-        }, SetOptions(merge: true));
-      }
-      for (final postDoc in postsInGroup.docs) {
-        batch.delete(postDoc.reference);
-      }
-      batch.delete(
-        FirebaseFirestore.instance.collection('groups').doc(groupId),
-      );
-      await batch.commit();
+      // Best-effort delete of posts in this group. If rules do not allow
+      // deleting some or all posts, continue deleting the group itself.
+      try {
+        final postsInGroup = await FirebaseFirestore.instance
+            .collection('posts')
+            .where('groupId', isEqualTo: groupId)
+            .get();
+        for (final postDoc in postsInGroup.docs) {
+          try {
+            await postDoc.reference.delete();
+          } catch (_) {}
+        }
+      } catch (_) {}
+
+      await FirebaseFirestore.instance.collection('groups').doc(groupId).delete();
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
