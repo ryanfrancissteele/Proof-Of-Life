@@ -4222,6 +4222,81 @@ class GroupDetailPage extends StatefulWidget {
     }
   }
 
+  Future<void> _deleteGroup(BuildContext context, String groupId) async {
+    try {
+      final groupSnap = await FirebaseFirestore.instance
+          .collection('groups')
+          .doc(groupId)
+          .get();
+      final groupData = groupSnap.data();
+      final createdBy = (groupData?['createdBy'] as String?) ?? '';
+      if (createdBy.trim().isEmpty || createdBy != session.userId) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Only the group leader can delete this group.'),
+            ),
+          );
+        }
+        return;
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not verify permissions: $e')),
+        );
+      }
+      return;
+    }
+
+    final confirmed = await _confirmAction(
+      context,
+      title: 'Delete group?',
+      message: 'Are you sure you want to delete this group?',
+      confirmLabel: 'Delete',
+    );
+    if (!confirmed) return;
+
+    try {
+      final usersInGroup = await FirebaseFirestore.instance
+          .collection('users')
+          .where('groups', arrayContains: groupId)
+          .get();
+      final postsInGroup = await FirebaseFirestore.instance
+          .collection('posts')
+          .where('groupId', isEqualTo: groupId)
+          .get();
+
+      final batch = FirebaseFirestore.instance.batch();
+      for (final userDoc in usersInGroup.docs) {
+        batch.set(userDoc.reference, {
+          'groups': FieldValue.arrayRemove([groupId]),
+          'mutedGroups': FieldValue.arrayRemove([groupId]),
+        }, SetOptions(merge: true));
+      }
+      for (final postDoc in postsInGroup.docs) {
+        batch.delete(postDoc.reference);
+      }
+      batch.delete(
+        FirebaseFirestore.instance.collection('groups').doc(groupId),
+      );
+      await batch.commit();
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Group deleted')),
+        );
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error deleting group: $e')),
+        );
+      }
+    }
+  }
+
   Widget buildPage(BuildContext context) {
     final groupDoc =
         FirebaseFirestore.instance.collection('groups').doc(groupId);
@@ -4958,31 +5033,90 @@ class GroupDetailPage extends StatefulWidget {
                       },
                     ),
                     const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: OutlinedButton.icon(
-                        onPressed: () => _leaveGroup(context, groupId),
-                        icon: const Icon(Icons.logout),
-                        label: const Text(
-                          'Leave group',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                    if (isLeader)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 52,
+                              child: OutlinedButton.icon(
+                                onPressed: () => _leaveGroup(context, groupId),
+                                icon: const Icon(Icons.logout),
+                                label: const Text(
+                                  'Leave group',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFE57373),
+                                  side: const BorderSide(
+                                    color: Color(0xFFE57373),
+                                    width: 1.4,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(26),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFE57373),
-                          side: const BorderSide(
-                            color: Color(0xFFE57373),
-                            width: 1.4,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SizedBox(
+                              height: 52,
+                              child: OutlinedButton.icon(
+                                onPressed: () => _deleteGroup(context, groupId),
+                                icon: const Icon(Icons.delete_outline),
+                                label: const Text(
+                                  'Delete group',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFE57373),
+                                  side: const BorderSide(
+                                    color: Color(0xFFE57373),
+                                    width: 1.4,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(26),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(26),
+                        ],
+                      )
+                    else
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _leaveGroup(context, groupId),
+                          icon: const Icon(Icons.logout),
+                          label: const Text(
+                            'Leave group',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE57373),
+                            side: const BorderSide(
+                              color: Color(0xFFE57373),
+                              width: 1.4,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(26),
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
