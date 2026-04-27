@@ -38,6 +38,9 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
+# Local dart defines (credentials — never commit)
+dart_defines.json
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile
