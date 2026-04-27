@@ -1,6 +1,6 @@
 # Proof of Life
 ### Created by: Daniela Schneider (uqf3cg), Ryan Steele (ykc3hp), Sita Suri (uft3xh), Edith Kao (ngf5nf)
-* *On our honor, we pledge that we have neither given nor received aid on this assignment.* *
+*On our honor, we pledge that we have neither given nor received aid on this assignment.*
 
   Proof of Life is a private, group based social app intentionally designed for intimate circles of families and close friends. Within these groups, members can easily share “proof of life” moments (a picture + description) that capture the small but authentic everyday experiences that often go unshared on other content-publication platforms. A reverse-chronological group feed keeps these updates organized and easy to revisit, helping users stay connected  even over long periods of time. 
 
